@@ -245,8 +245,12 @@ pub(crate) fn uncommented_children(node: Node<'_>) -> impl Iterator<Item = Node<
     named_child_nodes(node).filter(|child| child.kind() != "comment")
 }
 
-/// The name a call spells and its receiver, with the node that writes the name; the name is empty where it calls none.
-pub(crate) fn call_target<'t>(call: Node<'t>, source: &[u8]) -> (String, Option<String>, Node<'t>) {
+/// The name a call spells, the value a member call is written on, and the node that writes the name; the name is empty
+/// where it calls none.
+pub(crate) fn call_target<'t>(
+    call: Node<'t>,
+    source: &[u8],
+) -> (String, Option<Node<'t>>, Node<'t>) {
     let Some(function) = call.child_by_field_name("function") else {
         return (String::new(), None, call);
     };
@@ -254,19 +258,10 @@ pub(crate) fn call_target<'t>(call: Node<'t>, source: &[u8]) -> (String, Option<
     match function.kind() {
         "identifier" => (text(function, source), None, function),
         "import" => ("import".to_owned(), None, function),
-        "member_expression" => {
-            let receiver = called_on(function).map(|object| {
-                if object.kind() == "identifier" {
-                    text(object, source)
-                } else {
-                    String::new()
-                }
-            });
-            (function.child_by_field_name("property")).map_or_else(
-                || (String::new(), None, function),
-                |property| (text(property, source), receiver, property),
-            )
-        }
+        "member_expression" => (function.child_by_field_name("property")).map_or_else(
+            || (String::new(), None, function),
+            |property| (text(property, source), called_on(function), property),
+        ),
         _ => (String::new(), None, function),
     }
 }

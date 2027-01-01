@@ -6,17 +6,15 @@ use super::{Binding, Emitter, Scope};
 use crate::syntax::{child_nodes, named_child_nodes, parents, start_line, trim_quotes, unquote};
 
 const IMPORT_FORM: u32 = 0;
-/// An import whose clause binds a default name: `names` holds the names [`IMPORT_FORM`] would, then that name.
-pub(crate) const DEFAULT_IMPORT_FORM: u32 = 1;
+/// The names that the import whose directive comes just before binds, with an empty specifier: `names` holds each
+/// imported name, or [`EVERY_EXPORT`], then the name it binds.
+pub(crate) const NAMED_IMPORT_FORM: u32 = 1;
 /// A fact of the whole file, with an empty specifier: it is a module, whose top-level definitions another file reaches
 /// only through what it exports.
 pub(crate) const MODULE_FORM: u32 = 2;
 /// A fact of the whole file, with an empty specifier: `names` holds the index among the file's uses of each use that
 /// binds only where the file is a script.
 pub(crate) const SCRIPT_USES_FORM: u32 = 3;
-/// The names that the import whose directive comes just before binds past its default name, with an empty specifier:
-/// `names` holds each imported name, or [`EVERY_EXPORT`], then the name it binds.
-pub(crate) const NAMED_IMPORT_FORM: u32 = 4;
 /// What an `import * as` and an `import … = require` take, as [`NAMED_IMPORT_FORM`] writes it, and an `export *`
 /// hands on.
 pub(crate) const EVERY_EXPORT: &str = "*";
@@ -45,12 +43,6 @@ impl Emitter<'_> {
         };
         let specifier = unquote(text(source, self.source));
         self.push_directive(specifier, start_line(node), Some(node));
-        if let Some(default) = default_import(node)
-            && let Some(directive) = self.raw.directives.last_mut()
-        {
-            directive.form = DEFAULT_IMPORT_FORM;
-            directive.names.push(text(default, self.source));
-        }
         let named = self.named_imports(node);
         if !named.is_empty() {
             let mut directive =
@@ -60,10 +52,11 @@ impl Emitter<'_> {
         }
     }
 
-    /// What `statement` imports under each name it binds past its default name, then that name, as
-    /// [`NAMED_IMPORT_FORM`] holds them.
+    /// What `statement` imports under each name it binds, then that name, as [`NAMED_IMPORT_FORM`] holds them.
     fn named_imports(&self, statement: Node<'_>) -> Vec<String> {
-        let mut named = Vec::new();
+        let mut named: Vec<String> = (default_import(statement).into_iter())
+            .flat_map(|name| ["default".to_owned(), text(name, self.source)])
+            .collect();
         let imports = child_nodes(statement)
             .flat_map(|clause| std::iter::once(clause).chain(child_nodes(clause)));
         for imports in imports {
@@ -137,9 +130,11 @@ impl Emitter<'_> {
             let source_name = text(name, self.source);
             let local_name = (export.child_by_field_name("alias"))
                 .map_or_else(|| source_name.clone(), |alias| text(alias, self.source));
-            self.raw
-                .re_exports
-                .push(RawReExport::new(local_name, source_name, specifier.clone()));
+            self.raw.re_exports.push(RawReExport::new(
+                self.qualified(&local_name),
+                source_name,
+                specifier.clone(),
+            ));
         }
         let names_a_clause = child_nodes(node).any(|clause| clause.kind() == "export_clause");
         if !names_a_clause {
@@ -189,7 +184,11 @@ impl Emitter<'_> {
                 || source_name.clone(),
                 |alias| unquote(text(alias, self.source)),
             );
-            (self.raw.re_exports).push(RawReExport::new(local_name, source_name, String::new()));
+            (self.raw.re_exports).push(RawReExport::new(
+                self.qualified(&local_name),
+                source_name,
+                String::new(),
+            ));
         }
     }
 
@@ -210,7 +209,7 @@ impl Emitter<'_> {
         };
         if let Some(name) = named {
             (self.raw.re_exports).push(RawReExport::new(
-                "default".to_owned(),
+                self.qualified("default"),
                 text(name, self.source),
                 String::new(),
             ));

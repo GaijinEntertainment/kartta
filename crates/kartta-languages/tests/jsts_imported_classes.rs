@@ -555,12 +555,77 @@ export function constructed(): number {
         ("app/user.ts", user),
     ]);
 
-    let [_, run] = both_in("two/api.ts", confidence::RECEIVER);
-    assert_eq!(
-        uses(&engine),
-        [Err(Miss::NotAdmitted), run],
-        "`lib.Api.get()` is read as a call on an unnamed value"
-    );
+    assert_eq!(uses(&engine), both_in("two/api.ts", confidence::RECEIVER));
+}
+
+#[test]
+fn a_call_past_a_namespace_binds_what_the_module_behind_it_exports_and_no_namesake_as_certain() {
+    let class = "class Api {\n  static get() {}\n\n  run() {}\n}\n";
+    let user = "import * as all from './names';
+import { held } from './names';
+
+export function written(): number {
+  return all.inner.Api.get();
+}
+
+export function constructed(): number {
+  return new all.inner.Api().run();
+}
+
+export function called(): number {
+  return all.inner.make().run();
+}
+
+export class Own {
+  run(): number {
+    return all.held.run();
+  }
+
+  size(): number {
+    return held.inner.size();
+  }
+
+  make(): unknown {
+    return new all.inner.Own();
+  }
+}
+";
+    let two = format!("{TWO}\nexport function make(): Api {{\n  return new Api();\n}}\n");
+    for own in [
+        "import { Api } from '../one/api';\n".to_owned(),
+        class.to_owned(),
+        String::new(),
+    ] {
+        let (_tree, engine) = build(&[
+            ("one/api.ts", ONE),
+            ("two/api.ts", &two),
+            (
+                "app/names.ts",
+                "export * as inner from '../two/api';\nexport const held = opened();\n",
+            ),
+            ("app/user.ts", &format!("{own}{user}")),
+        ]);
+
+        for (call, member, confidence) in [
+            (("written", "get"), "Api.get", confidence::RECEIVER),
+            (("constructed", "Api"), "Api", confidence::IMPORT),
+            (("constructed", "run"), "Api.run", confidence::RECEIVER),
+            (("called", "make"), "make", confidence::IMPORT),
+            (("called", "run"), "Api.run", confidence::RECEIVER),
+        ] {
+            assert_eq!(
+                bound(&engine, "app/user.ts", call),
+                Ok(("two/api.ts", member, confidence)),
+                "{call:?} {own}"
+            );
+        }
+        for call in [("run", "run"), ("size", "size"), ("make", "Own")] {
+            assert!(
+                !matches!(bound(&engine, "app/user.ts", call), Ok((_, _, tier)) if tier > confidence::UNIQUE),
+                "{call:?} {own}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -574,6 +639,10 @@ export function annotated(api: all.inner.Api): number {
 export function constructed(): number {
   const made = new all.inner.Api();
   return made.run();
+}
+
+export function written(): number {
+  return all.inner.Api.get();
 }
 ";
     let (_tree, engine) = build(&[
@@ -591,11 +660,202 @@ export function constructed(): number {
         ("app/user.ts", user),
     ]);
 
-    for caller in ["annotated", "constructed"] {
+    for (call, member, confidence) in [
+        (("annotated", "run"), "Api.run", confidence::RECEIVER),
+        (("constructed", "Api"), "Api", confidence::IMPORT),
+        (("constructed", "run"), "Api.run", confidence::RECEIVER),
+        (("written", "get"), "Api.get", confidence::RECEIVER),
+    ] {
         assert_eq!(
-            bound(&engine, "app/user.ts", (caller, "run")),
-            Ok(("two/api.ts", "Api.run", confidence::RECEIVER)),
+            bound(&engine, "app/user.ts", call),
+            Ok(("two/api.ts", member, confidence)),
+            "{call:?}"
+        );
+    }
+}
+
+#[test]
+fn a_new_on_a_field_binds_the_class_of_its_name_in_the_file_as_likely_at_most() {
+    let user = "class Api {}
+
+export class Own {
+  lib = opened();
+
+  field(): unknown {
+    return new this.lib.Api();
+  }
+
+  bare(): unknown {
+    return new Api();
+  }
+}
+";
+    let (_tree, engine) = build(&[("app/user.ts", user)]);
+
+    for (caller, confidence) in [
+        ("field", confidence::UNIQUE),
+        ("bare", confidence::SAME_FILE),
+    ] {
+        assert_eq!(
+            bound(&engine, "app/user.ts", (caller, "Api")),
+            Ok(("app/user.ts", "Api", confidence)),
             "{caller}"
+        );
+    }
+}
+
+#[test]
+fn a_call_past_a_namespace_binds_the_class_that_a_declared_module_behind_it_exports() {
+    let class = "export class Api {\n    static get(): number;\n  }\n";
+    let ambient = format!(
+        "declare module 'api' {{\n  {class}  export namespace inner {{\n  {class}  }}\n}}\n"
+    );
+    let user = "import * as lib from 'api';
+import { inner } from 'api';
+
+export function starred(): number {
+  return lib.Api.get();
+}
+
+export function nested(): number {
+  return lib.inner.Api.get();
+}
+
+export function named(): number {
+  return inner.Api.get();
+}
+
+export function get(): number {
+  return 3;
+}
+";
+    let (_tree, engine) = build(&[("types/api.d.ts", &ambient), ("app/user.ts", user)]);
+
+    for (caller, member) in [
+        ("starred", "api.Api.get"),
+        ("nested", "api.inner.Api.get"),
+        ("named", "api.inner.Api.get"),
+    ] {
+        assert_eq!(
+            bound(&engine, "app/user.ts", (caller, "get")),
+            Ok(("types/api.d.ts", member, confidence::RECEIVER)),
+            "{caller}"
+        );
+    }
+}
+
+#[test]
+fn an_import_of_a_declared_module_leads_to_the_module_or_to_the_export_it_takes_and_to_no_other() {
+    let class = "class Api {\n    static get(): number;\n    run(): number;\n  }\n";
+    let ambient = format!(
+        "declare module 'api' {{\n  export {class}  export namespace inner {{\n  {class}  }}\n  \
+         export const held: {{ Api: typeof inner.Api }};\n}}\n\
+         declare module 'kept' {{\n  export {class}  namespace inner {{\n  {class}  }}\n  \
+         export default inner;\n}}\n\
+         declare module 'named' {{\n  export {class}  namespace inner {{\n  {class}  }}\n  \
+         export {{ inner as default }};\n}}\n\
+         declare module 'sole' {{\n  export default {class}}}\n\
+         declare module 'renamed' {{\n  namespace inner {{\n  {class}  }}\n  \
+         namespace outer {{\n  {class}  }}\n  export {{ inner as outer }};\n}}\n\
+         declare module 'handed' {{\n  namespace inner {{\n  {class}  }}\n  \
+         export {{ inner }} from 'api';\n}}\n"
+    );
+
+    for (import, name, class) in [
+        ("import * as inner from 'api'", "inner.Api", Some("api.Api")),
+        (
+            "import inner = require('api')",
+            "inner.Api",
+            Some("api.Api"),
+        ),
+        ("import inner from 'api'", "inner.Api", Some("api.Api")),
+        (
+            "import { inner } from 'api'",
+            "inner.Api",
+            Some("api.inner.Api"),
+        ),
+        (
+            "import { inner as own } from 'api'",
+            "own.Api",
+            Some("api.inner.Api"),
+        ),
+        ("import { Api as Own } from 'api'", "Own", Some("api.Api")),
+        ("import { held } from 'api'", "held.Api", None),
+        ("import own from 'kept'", "own.Api", Some("kept.inner.Api")),
+        (
+            "import own from 'named'",
+            "own.Api",
+            Some("named.inner.Api"),
+        ),
+        ("import Own from 'sole'", "Own", Some("sole.Api")),
+        (
+            "import { outer } from 'renamed'",
+            "outer.Api",
+            Some("renamed.inner.Api"),
+        ),
+        ("import { inner } from 'handed'", "inner.Api", None),
+    ] {
+        let user = format!(
+            "{import};
+
+export function written(): number {{
+  return {name}.get();
+}}
+
+export function constructed(): number {{
+  return new {name}().run();
+}}
+
+export function annotated(api: {name}): number {{
+  return api.run();
+}}
+"
+        );
+        let (_tree, engine) = build(&[("types/api.d.ts", &ambient), ("app/user.ts", &user)]);
+
+        for call in [
+            ("written", "get"),
+            ("constructed", "run"),
+            ("annotated", "run"),
+        ] {
+            let member = class.map(|class| format!("{class}.{}", call.1));
+            assert_eq!(
+                bound(&engine, "app/user.ts", call).ok(),
+                (member.as_deref()).map(|member| ("types/api.d.ts", member, confidence::RECEIVER)),
+                "{call:?} {import}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_type_of_a_package_is_one_of_the_module_declared_by_the_whole_specifier() {
+    let class = "export class Api {\n    run(): number;\n  }\n";
+    let ambient = ["api", "pkg/api", "@scope/api", "solo"]
+        .map(|module| format!("declare module '{module}' {{\n  {class}}}\n"))
+        .concat();
+
+    for (specifier, class) in [
+        ("api", Some("api.Api")),
+        ("pkg/api", Some("pkg/api.Api")),
+        ("@scope/api", Some("@scope/api.Api")),
+        ("other/solo", None),
+    ] {
+        let user = format!(
+            "import {{ Api }} from '{specifier}';
+
+export function called(api: Api): number {{
+  return api.run();
+}}
+"
+        );
+        let (_tree, engine) = build(&[("types/api.d.ts", &ambient), ("app/user.ts", &user)]);
+
+        let member = class.map(|class| format!("{class}.run"));
+        assert_eq!(
+            bound(&engine, "app/user.ts", ("called", "run")).ok(),
+            (member.as_deref()).map(|member| ("types/api.d.ts", member, confidence::RECEIVER)),
+            "{specifier}"
         );
     }
 }

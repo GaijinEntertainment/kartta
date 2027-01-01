@@ -644,7 +644,9 @@ pub struct ImportBinding {
     /// [`FreeFunctions`](crate::FreeFunctions) are `Imported`, the qualified name of the package or the function
     /// the import brings into the file's scope. Under the alias `.` or `_` with a `target_dir`, where the language's
     /// [`NamespaceTypes`](crate::NamespaceTypes) are `Enclosing`, the namespace whose declaration holds the import,
-    /// empty where none does.
+    /// empty where none does. Where `target_dir` is `None`, an ECMAScript import writes its whole specifier, `/`
+    /// and what it takes of the module: `pkg/api/Client` for the export `Client`, whatever the alias, `pkg/api/*` for
+    /// the module itself, and `pkg/api/` where the import does not tell.
     pub last_segment: String,
     /// The definition in whose body alone the import binds the name, as a Python import in a function's body does, or
     /// `None` where it binds the name in the whole file.
@@ -796,7 +798,8 @@ impl Registration {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct RawReExport {
-    /// The name as re-exported, or `*` for all of them.
+    /// The name as re-exported, or `*` for all of them; for an export of a module that the file declares, past that
+    /// module's name, `api.Client`.
     pub local_name: String,
     /// The name in the module it comes from.
     pub source_name: String,
@@ -821,7 +824,8 @@ impl RawReExport {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct ReExport {
-    /// The name as re-exported, or `*` for all of them.
+    /// The name as re-exported, or `*` for all of them; for an export of a module that the file declares, past that
+    /// module's name, `api.Client`.
     pub local_name: String,
     /// The name in the module it comes from.
     pub source_name: String,

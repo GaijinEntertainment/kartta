@@ -2476,6 +2476,39 @@ fn a_member_call_on_an_unnamed_expression_keeps_an_empty_receiver() {
 }
 
 #[test]
+fn a_call_past_a_module_namespace_keeps_the_qualified_name_it_is_written_on() {
+    let source = "import * as ns from './a';\nimport { value } from './a';\n\
+                  class Own {}\nnamespace space {}\nenum Side {}\nconst held = { Shape: Own };\n\
+                  export function f() {\n  Own.field.j();\n  space.Shape.k();\n  Side.A.l();\n  held.Shape.m();\n  \
+                  ns.Shape.a();\n  ns.inner.Shape.b().c();\n  new ns.inner.D();\n  \
+                  value.field.e();\n  new value.field.G();\n  ns.made().field.h();\n}\n\
+                  export function hides(ns) {\n  ns.Shape.i();\n}\n";
+    let extraction = extracted("src/f.ts", source);
+
+    let receiver_of = |callee: &str| {
+        (extraction.calls.iter())
+            .find(|call| call.callee == callee)
+            .and_then(|call| call.receiver.as_deref())
+    };
+    assert_eq!(receiver_of("a"), Some("ns.Shape."));
+    assert_eq!(receiver_of("b"), Some("ns.inner.Shape."));
+    assert_eq!(receiver_of("c"), Some("ns.inner.Shape::b()"));
+    assert_eq!(receiver_of("D"), Some("ns.inner."));
+    assert_eq!(receiver_of("e"), Some("value.field."));
+    assert_eq!(receiver_of("G"), Some("value.field."));
+    assert_eq!(receiver_of("j"), Some("Own.field."));
+    for callee in ["h", "i", "k", "l", "m"] {
+        assert_eq!(receiver_of(callee), Some(""), "{callee}");
+    }
+
+    let generated = extracted("src/g.ts", &format!("// @generated\n{source}"));
+    for (callee, receiver) in calls(&generated) {
+        let written = if callee == "made" { "ns" } else { "" };
+        assert_eq!(receiver, Some(written), "{callee}");
+    }
+}
+
+#[test]
 fn test_files_mark_every_symbol_as_test() {
     let source = "export function helper() {}\n\nexport function thing() {}\n";
 

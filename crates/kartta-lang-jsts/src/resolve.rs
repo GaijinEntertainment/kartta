@@ -10,9 +10,7 @@ use kartta_lang::{
 use crate::config::is_vendored;
 use crate::generated::name_marks_generated;
 use crate::modules::{Configs, Modules};
-use crate::walk::{
-    DEFAULT_IMPORT_FORM, EVERY_EXPORT, MODULE_FORM, NAMED_IMPORT_FORM, SCRIPT_USES_FORM,
-};
+use crate::walk::{EVERY_EXPORT, MODULE_FORM, NAMED_IMPORT_FORM, SCRIPT_USES_FORM};
 
 #[derive(PartialEq)]
 pub(crate) struct JstsResolver {
@@ -71,18 +69,11 @@ impl Resolver for JstsResolver {
                 re_export.source_file.clone_from(&target);
             }
 
-            let mut names = directive.names;
-            let default = (directive.form == DEFAULT_IMPORT_FORM)
-                .then(|| names.pop())
-                .flatten();
             imports_a_file = target.is_some();
             match target {
-                Some(target) => {
-                    (extraction.bindings).extend(default.map(|name| bind_default(name, &target)));
-                    extraction.includes.push(IncludeRef::new(target));
-                }
+                Some(target) => extraction.includes.push(IncludeRef::new(target)),
                 None if !directive.spec.is_empty() => {
-                    bind_outside(&mut extraction.bindings, &directive.spec, names);
+                    bind_outside(&mut extraction.bindings, &directive.spec, directive.names);
                     extraction.imports.push(ImportRef::new(
                         directive.spec,
                         Vec::new(),
@@ -109,27 +100,22 @@ impl Resolver for JstsResolver {
     }
 }
 
-// constraint: a default import binds its name to what the module it names exports as `default`, ecma262's ImportEntry
-// of an ImportedDefaultBinding (`spec.html:29769-29772`)
-fn bind_default(name: String, target: &str) -> ImportBinding {
-    let export = ImportBinding::DEFAULT_EXPORT.to_owned();
-    ImportBinding::new(Some(name), Some(target.to_owned()), export)
-}
-
 // constraint: an import specifier binds its local name to what the module it imports exports under its imported name
 // (ECMA-262 ImportEntries, `spec.html:29791-29803`; TypeScript reads the imported name, `checker.ts:4049-4052`
-// getExternalModuleMember), so a call of the local name binds that export; a namespace import binds its name to the
-// module itself (`:29775-29780`)
-fn bind_named(
-    bindings: &mut Vec<ImportBinding>,
-    names: Vec<String>,
-    imported: Option<&IncludeRef>,
-) {
-    let Some(IncludeRef { target, .. }) = imported else {
-        return;
-    };
+// getExternalModuleMember), so a call of the local name binds that export; a default import imports `default`
+// (`:29769-29772`), and a namespace import binds its name to the module itself (`:29775-29780`)
+fn bind_named(bindings: &mut Vec<ImportBinding>, names: Vec<String>, file: Option<&IncludeRef>) {
     let mut names = names.into_iter();
     while let (Some(imported), Some(local)) = (names.next(), names.next()) {
+        let Some(IncludeRef { target, .. }) = file else {
+            let bound_outside = (bindings.iter_mut().rev()).find(|binding| {
+                binding.target_dir.is_none() && binding.alias.as_deref() == Some(&local)
+            });
+            if let Some(binding) = bound_outside {
+                binding.last_segment.push_str(&imported);
+            }
+            continue;
+        };
         let (alias, last_segment) = if imported == EVERY_EXPORT {
             (None, local)
         } else {
@@ -180,11 +166,10 @@ fn settle_own_exports(extraction: &mut Extraction, path: &str) {
 // constraint: a name imported from a module outside the repository holds that module's code, so a member call through
 // it, `<Dialog.Footer>` or `z.object()`, binds no definition of the repository
 fn bind_outside(bindings: &mut Vec<ImportBinding>, spec: &str, names: Vec<String>) {
-    let last_segment = spec.rsplit('/').next().unwrap_or(spec);
     bindings.extend(
         names
             .into_iter()
-            .map(|name| ImportBinding::new(Some(name), None, last_segment.to_owned())),
+            .map(|name| ImportBinding::new(Some(name), None, format!("{spec}/"))),
     );
 }
 

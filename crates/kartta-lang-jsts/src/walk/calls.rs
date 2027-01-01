@@ -5,6 +5,7 @@ use kartta_lang::{CallRef, FILE_SCOPE, LocalCall, RawExtraction, Symbol, SymbolI
 use tree_sitter::Node;
 
 use super::exports::marks_commonjs;
+use super::uses::named_from;
 use super::{Binding, Emitter, Held, Scope, arguments};
 use crate::syntax::{
     call_target, called_on, first_string_argument, function_value, named_child_nodes, start_line,
@@ -95,13 +96,18 @@ impl Emitter<'_> {
         let (target, name) = match constructor.kind() {
             "identifier" => ((text(constructor, self.source), None), constructor),
             "member_expression" => {
-                let receiver = (constructor.child_by_field_name("object"))
-                    .filter(|object| object.kind() == "identifier")
-                    .map(|object| text(object, self.source));
-                let Some(property) = constructor.child_by_field_name("property") else {
+                let (Some(object), Some(property)) = (
+                    constructor.child_by_field_name("object"),
+                    constructor.child_by_field_name("property"),
+                ) else {
                     return;
                 };
-                let receiver = self.value_receiver(receiver);
+                let written = self.written_receiver(object);
+                let receiver = if object.kind() == "identifier" {
+                    self.value_receiver(Some(written))
+                } else {
+                    Some(self.written_as_a_class(written))
+                };
                 ((text(property, self.source), receiver), property)
             }
             _ => return,
@@ -110,7 +116,8 @@ impl Emitter<'_> {
     }
 
     pub(super) fn call(&mut self, node: Node<'_>, site_of: SymbolId) {
-        let (callee, written, name) = call_target(node, self.source);
+        let (callee, object, name) = call_target(node, self.source);
+        let written = object.map(|object| self.written_receiver(object));
         let owner = self.this_owner(node);
         let on_this = owner.is_some();
         let receiver = owner.or(written);
@@ -151,6 +158,24 @@ impl Emitter<'_> {
         };
         self.push_call((callee.clone(), recorded), (node, name), site_of);
         self.test_registration(node, &callee, receiver.as_deref());
+    }
+
+    /// The name of the receiver `object`: `Shape`, or `ns.Shape` where `ns` is a name that an import or a `require`
+    /// binds, or a function or a class of the file's top level, and the empty one of any other expression.
+    fn written_receiver(&self, object: Node<'_>) -> String {
+        let is_a_name = object.kind() == "identifier"
+            || !self.file_is_generated
+                && named_from(object).is_some_and(|first| {
+                    matches!(
+                        self.binding(&self.source[first.byte_range()]),
+                        Some(Binding::Namespace | Binding::Definition)
+                    )
+                });
+        if is_a_name {
+            text(object, self.source)
+        } else {
+            String::new()
+        }
     }
 
     // constraint: a receiver the caller declares as a value names no type, so it is the empty receiver of a member call
@@ -232,7 +257,7 @@ impl Emitter<'_> {
                 "await_expression" => (unwrapped(next.named_child(0)?), "?"),
                 _ => (next, ""),
             };
-            let (callee, written, _) = match call.kind() {
+            let (callee, object, _) = match call.kind() {
                 "new_expression" => (self.spelled(self.constructed_type(call)?), None, call),
                 _ => call_target(call, self.source),
             };
@@ -247,7 +272,9 @@ impl Emitter<'_> {
             let owner = self
                 .this_owner(call)
                 .or_else(|| self.field_receiver(call))
-                .or_else(|| self.value_receiver(written));
+                .or_else(|| {
+                    self.value_receiver(object.map(|object| self.written_receiver(object)))
+                });
             let mut path = match owner.as_deref() {
                 None if self.holds_a_value(&callee) => return None,
                 None => format!("{callee}(){awaited}"),
