@@ -34,7 +34,8 @@ impl Graph {
     ///
     /// The walk goes a depth at a time and takes a depth's includers in path order, so the cap keeps the nearest
     /// files. A file a language resolves an import to every file of a package for, as Go does, counts every importer
-    /// of that package among its includers.
+    /// of that package among its includers. A Kotlin file whose import names a definition of a file includes that file
+    /// here.
     #[must_use]
     pub fn dependents(&self, path: &str, depth: u32, max_files: usize) -> Option<Dependents<'_>> {
         let start = self.slot_of(self.strings.get(path)?)?;

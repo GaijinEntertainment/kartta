@@ -42,10 +42,11 @@
 //! code.
 //!
 //! A Kotlin import is read by the naming convention: one whose last name starts in upper case, `import fx.model.User`,
-//! names a type and includes its file, a `.kt` file of its name as well as a `.java` one; one whose last name starts in
-//! lower case after a type, `import fx.util.Strings.join`, names an object's member and includes the type's file; and
-//! one whose last name starts in lower case after a package, `import fx.util.twice`, names a top-level function or
-//! property and includes, as `import fx.util.*` does, the Kotlin and Java files of the package's directory under the
+//! names a type and includes its file, a `.kt` file of its name as well as a `.java` one, else the one nearest it that
+//! declares the type under the package of its header, whatever the file's name; one whose last name starts in lower
+//! case after a type, `import fx.util.Strings.join`, names an object's member and includes the type's file; and one
+//! whose last name starts in lower case after a package, `import fx.util.twice`, names a top-level function or property
+//! and includes, as `import fx.util.*` does, the Kotlin and Java files of the package's directory under the
 //! source root. A call binds a function that either import brings in from any file whose header names the package, in
 //! whatever directory: one that the import names ahead of one of a package imported whole. One of the file's own
 //! package comes first where it stands in the file's directory or the call is on a value; elsewhere a bare call that a
@@ -234,9 +235,9 @@ const CONVENTIONS: Conventions = {
     // repository, and a Java signature opens none, as Java has no properties
     conventions.accessor_words = Some(("get(", &["set("]));
     conventions.includers = Some(
-        "the files whose import names a type this file declares, or a static member of one, and those whose \
-         import of a package, or of a function or a property at its top level, names the package of this file's \
-         directory",
+        "the files whose import names a type this file declares, or a static member of one, those whose import of a \
+         package, or of a function or a property at its top level, names the package of this file's directory, and \
+         the Kotlin files whose import names a definition of this file, in whatever directory it stands",
     );
     conventions
 };

@@ -1,9 +1,11 @@
 //! The files that include a file: transitively, nearest first, and what the depth bound and the cap left out.
 
 use kartta_graph::{Dependents, Graph};
-use kartta_lang::Extraction;
+use kartta_lang::{
+    Conventions, DefaultImports, Extraction, FreeFunctions, ImportBinding, Symbol, SymbolKind,
+};
 
-use crate::{graph, including};
+use crate::{graph, graph_of, including};
 
 fn file(path: &str, includes: &[&str]) -> Extraction {
     including(crate::file(path, Vec::new()), includes)
@@ -128,4 +130,56 @@ fn a_file_replaced_or_removed_stops_counting_as_an_includer() {
     let dependents = graph.dependents("base.h", 1, 0).expect("held");
 
     assert_eq!(found(&dependents), [("z/direct.h".to_owned(), 1)]);
+}
+
+#[test]
+fn a_file_that_imports_a_definition_by_its_name_includes_the_nearest_file_that_holds_one() {
+    let defining = |path: &str| {
+        let mut lock = Symbol::new("Lock", SymbolKind::Class, 1, 1);
+        "p.Lock".clone_into(&mut lock.qualified_name);
+        crate::file(path, vec![lock])
+    };
+    let importing = |path: &str, name: &str| {
+        let mut extraction = file(path, &[]);
+        let dot = Some(".".to_owned());
+        extraction.bindings = vec![ImportBinding::new(dot, None, name.to_owned())];
+        extraction
+    };
+    let mut conventions = Conventions::default();
+    conventions.free_functions = FreeFunctions::Imported(DefaultImports(|_| &[]));
+    let mut graph = graph_of(
+        conventions,
+        &[
+            defining("a/src/locks.kt"),
+            defining("b/src/locks.kt"),
+            importing("a/test/a.kt", "p.Lock"),
+            importing("b/test/b.kt", "p.Lock"),
+            importing("c/test/c.kt", "p.Lock"),
+            importing("a/test/d.kt", "p.Key"),
+        ],
+    );
+    let importers = |graph: &Graph, path: &str| {
+        let dependents = graph.dependents(path, 1, 0).expect("held");
+        found(&dependents)
+            .into_iter()
+            .map(|(file, _)| file)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        importers(&graph, "a/src/locks.kt"),
+        ["a/test/a.kt", "c/test/c.kt"]
+    );
+    assert_eq!(
+        importers(&graph, "b/src/locks.kt"),
+        ["b/test/b.kt", "c/test/c.kt"]
+    );
+
+    graph.insert(&importing("a/test/a.kt", "p.Key"));
+    graph.remove("b/src/locks.kt");
+
+    assert_eq!(
+        importers(&graph, "a/src/locks.kt"),
+        ["b/test/b.kt", "c/test/c.kt"]
+    );
 }

@@ -7,9 +7,9 @@ use foldhash::fast::FixedState;
 use hashbrown::{HashMap, HashSet};
 use kartta_lang::scalar;
 use kartta_lang::{
-    Conventions, DeclaredTypes, Extraction, ImportBinding, IncludeReach, ModuleMembers,
-    NamedMemberCalls, ParentSpelling, Receiver, Receivers, Symbol, SymbolFlags, SymbolId,
-    SymbolKind, path,
+    Conventions, DeclaredTypes, Extraction, FreeFunctions, ImportBinding, IncludeReach,
+    ModuleMembers, NamedMemberCalls, ParentSpelling, Receiver, Receivers, Symbol, SymbolFlags,
+    SymbolId, SymbolKind, path,
 };
 
 use crate::order::PathOrder;
@@ -50,6 +50,9 @@ pub struct Graph {
     renamed_from: HashMap<Str, Vec<Rename>, FixedState>,
     included_by: HashMap<Str, Vec<u32>, FixedState>,
     test_included_by: HashMap<Str, Vec<u32>, FixedState>,
+    // constraint: by the qualified name an import writes, as a Kotlin file takes its package from its header alone, so
+    // no path tells which file defines the name
+    imported_by: HashMap<Str, Vec<u32>, FixedState>,
     test_modules: OnceLock<HashSet<u32, FixedState>>,
     type_free_headers: OnceLock<HashSet<u32, FixedState>>,
     parented: HashMap<Str, Vec<u32>, FixedState>,
@@ -311,6 +314,7 @@ impl Graph {
             renamed_from,
             included_by,
             test_included_by,
+            imported_by,
             test_modules,
             type_free_headers,
             parented,
@@ -352,6 +356,7 @@ impl Graph {
             + lists(renamed_from)
             + lists(included_by)
             + lists(test_included_by)
+            + lists(imported_by)
             + test_modules.get().map_or(0, HashSet::allocation_size)
             + (type_free_headers.get()).map_or(0, HashSet::allocation_size)
             + lists(parented)
@@ -823,10 +828,71 @@ impl Graph {
         self.by_path.values().copied()
     }
 
+    /// The files whose includes name the file at `slot`, and those whose imports name a definition of it, a file once
+    /// for each name.
     pub(crate) fn includers_of(&self, slot: u32) -> impl Iterator<Item = u32> + '_ {
-        listed(&self.included_by, &self.file(slot).path)
+        let file = self.file(slot);
+        let names = if self.imported_by.is_empty() {
+            Vec::new()
+        } else {
+            distinct(file.symbols.iter().map(|symbol| symbol.qualified_name))
+        };
+        let importers = names.into_iter().flat_map(move |name| {
+            (listed(&self.imported_by, &name).iter().copied()).filter(move |&importer| {
+                importer != slot && self.files_defining(name, importer).any(|held| held == slot)
+            })
+        });
+        (listed(&self.included_by, &file.path).iter().copied()).chain(importers)
+    }
+
+    /// The files that the file at `slot` includes, and those that define what its imports name, some more than once.
+    pub(crate) fn included(&self, slot: u32) -> impl Iterator<Item = u32> + '_ {
+        let defining = (self.imported_names(slot))
+            .flat_map(move |name| self.files_defining(name, slot))
+            .filter(move |&defining| defining != slot);
+        (self
+            .file(slot)
+            .includes
             .iter()
-            .copied()
+            .filter_map(|&path| self.slot_of(path)))
+        .chain(defining)
+    }
+
+    /// The qualified names that the imports of the file at `slot` write, a package imported whole among them, under
+    /// [`FreeFunctions::Imported`].
+    fn imported_names(&self, slot: u32) -> impl Iterator<Item = Str> + '_ {
+        let are_written = matches!(self.conventions.free_functions, FreeFunctions::Imported(_));
+        (self.file(slot).bindings.iter())
+            .filter(move |binding| {
+                are_written
+                    && binding.target_dir.is_none()
+                    && (binding.alias).is_some_and(|alias| self.strings.resolve(alias) == ".")
+            })
+            .map(|binding| binding.last_segment)
+    }
+
+    /// The files that define `name`, a qualified name: of several, those that share the most directories with the file
+    /// at `slot`, a file once for each of its definitions.
+    fn files_defining(&self, name: Str, slot: u32) -> impl Iterator<Item = u32> + '_ {
+        let named = self.named_as(last_segment(self.strings.resolve(name)));
+        let defined = (named.iter().copied()).filter(|&at| self.sym(at).qualified_name == name);
+        (self.nearest(slot, defined.collect()).into_iter()).map(|at| at.file)
+    }
+
+    // constraint: the extraction finds the file of a type by the type's name, and a Kotlin file takes its package from
+    // its header alone, Kotlin specification `packages.md`:17-21, so a file of any name may declare the type
+    /// The files that define the type that `binding`, an import of the file at `slot`, names where the extraction found
+    /// no file for it, as [`Self::files_defining`] gives them; a type that the import renames has none.
+    pub(crate) fn files_of_type(&self, slot: u32, binding: StoredBinding) -> Vec<u32> {
+        if binding.target_dir.is_some() || binding.alias.is_some() {
+            return Vec::new();
+        }
+        let name = self.strings.resolve(binding.last_segment);
+        (self.imported_names(slot))
+            .find(|&written| last_segment(self.strings.resolve(written)) == name)
+            .map_or_else(Vec::new, |written| {
+                distinct(self.files_defining(written, slot))
+            })
     }
 
     /// Of `defined`, the definitions in the files that share the most directories from the root with that at `slot`.
@@ -1583,6 +1649,9 @@ impl Graph {
             let target = self.file(slot).includes[at];
             self.included_by.entry(target).or_default().push(slot);
         }
+        for name in distinct(self.imported_names(slot)) {
+            self.imported_by.entry(name).or_default().push(slot);
+        }
         for at in 0..self.file(slot).file_scope_names.len() {
             let (key, _) = self.file(slot).file_scope_names[at];
             self.named_at_file_scope.entry(key).or_default().push(slot);
@@ -1666,6 +1735,7 @@ impl Graph {
     fn forget(&mut self, slot: u32) {
         let site_keys = self.site_keys_of(slot);
         let parent_keys = self.parent_keys_of(slot);
+        let imported_names = distinct(self.imported_names(slot));
         let Some(file) = self.files[slot as usize].take() else {
             return;
         };
@@ -1709,6 +1779,9 @@ impl Graph {
         for &target in &file.includes {
             unlist(&mut self.included_by, target, |&held| held != slot);
             unlist(&mut self.test_included_by, target, |&held| held != slot);
+        }
+        for name in imported_names {
+            unlist(&mut self.imported_by, name, |&held| held != slot);
         }
         for &(key, _) in &file.file_scope_names {
             unlist(&mut self.named_at_file_scope, key, |&held| held != slot);

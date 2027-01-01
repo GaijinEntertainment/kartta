@@ -688,6 +688,7 @@ fn a_call_written_with_a_package_binds_a_top_level_function_of_that_package_alon
         assert!(certain(caller), "{caller}");
     }
     assert_eq!(bound("fx.model.V.built"), [("fx.model.Mine".to_owned(), 3)]);
+    assert_eq!(bound("other.topLevel"), [("p.Own.go".to_owned(), 4)]);
     for (caller, name, line) in [
         ("fx.twin.inOne", "fx.twin.open", 3),
         ("fx.twin.inTwo", "fx.twin.open", 4),
@@ -708,7 +709,6 @@ fn a_call_written_with_a_package_binds_a_top_level_function_of_that_package_alon
         ("fx.model.tooFew", "counted"),
         ("q.outside", "max"),
         ("q.hidden", "hidden"),
-        ("other.topLevel", "go"),
         ("t.topLevelOfThePackage", "go"),
         ("v.besideIt", "oneName"),
         ("w.inATest", "go"),

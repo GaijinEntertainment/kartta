@@ -7,7 +7,7 @@
 
 use std::fs;
 
-use kartta::{BuildOptions, Engine, Limits, Miss};
+use kartta::{BuildOptions, Engine, Limits, Miss, SiteQuery};
 use tempfile::TempDir;
 
 fn build(files: &[(&str, &str)]) -> (TempDir, Engine) {
@@ -39,6 +39,29 @@ fn callees(engine: &Engine, caller: &str) -> Vec<(String, String, u8)> {
                 reached.confidence,
             )
         })
+        .collect()
+}
+
+/// The files that import the file at `path` themselves.
+fn importers(engine: &Engine, path: &str) -> Vec<String> {
+    let (_, graph) = engine.graphs().next().expect("the files build one graph");
+    let dependents = graph
+        .dependents(path, 1, 0)
+        .expect("the graph holds the file");
+    (dependents.found.iter())
+        .map(|dependent| dependent.file.to_owned())
+        .collect()
+}
+
+/// The lines of the file at `path` that reference the definition named `name`.
+fn references(engine: &Engine, name: &str, path: &str) -> Vec<u32> {
+    let (_, graph) = engine.graphs().next().expect("the files build one graph");
+    let references = graph
+        .references(name, SiteQuery::new(usize::MAX))
+        .expect("the name is defined");
+    (references.sites.iter())
+        .filter(|site| site.site_of.file == path)
+        .map(|site| site.line)
         .collect()
 }
 
@@ -445,4 +468,84 @@ fn no_nearness_tells_which_of_two_packages_imported_whole_a_call_means() {
         assert_eq!(callees(&engine, caller), [], "{caller}");
         assert_eq!(missed(&engine, caller), [Miss::Ambiguous], "{caller}");
     }
+}
+
+const LOCK: &str = "package p\n\nclass Lock(val n: Int) {\n  fun go() {}\n}\n";
+
+const OWN: &str = "package p\n\nclass Own(val n: Int) {\n  fun go() {}\n}\n";
+
+const LOCKING: &str = r"package q
+
+import java.util.Latch
+import p.Lock
+import p.Own
+
+fun locks(l: Lock) = Lock(1)
+
+fun owns(o: Own) = Own(1)
+
+fun goes(l: Lock) = l.go()
+
+fun latches(): Any = Latch(1)
+";
+
+#[test]
+fn a_type_that_two_files_as_near_declare_binds_no_call_of_its_import() {
+    let (_tree, engine) = build(&[
+        ("one/c.kt", LOCK),
+        ("two/c.kt", LOCK),
+        (
+            "three/u.kt",
+            "package q\n\nimport p.Lock\n\nfun locks() = Lock(1)\n",
+        ),
+    ]);
+
+    assert_eq!(callees(&engine, "locks"), []);
+    assert_eq!(missed(&engine, "locks"), [Miss::Ambiguous]);
+}
+
+#[test]
+fn a_type_an_import_renames_is_not_read_as_its_namesake_that_another_import_names() {
+    let token = |package: &str| {
+        format!("package {package}\n\nclass Token(val n: Int) {{\n  fun go() {{}}\n}}\n")
+    };
+    let (_tree, engine) = build(&[
+        ("p/c.kt", &token("p")),
+        ("q/d.kt", &token("q")),
+        (
+            "r/u.kt",
+            "package r\n\nimport p.Token\nimport q.Token as Other\n\nfun named() = Token(1)\n\n\
+             fun renamed() = Other(1)\n\nfun onRenamed(other: Other) = other.go()\n",
+        ),
+    ]);
+
+    assert_eq!(callees(&engine, "named"), one("p/c.kt", "p.Token", 70));
+    assert_eq!(callees(&engine, "renamed"), []);
+    assert_eq!(
+        callees(&engine, "onRenamed"),
+        one("q/d.kt", "q.Token.go", 85)
+    );
+}
+
+#[test]
+fn an_imported_type_binds_from_a_file_of_another_name_and_its_file_has_the_importer() {
+    let (_tree, engine) = build(&[
+        ("p/c.kt", LOCK),
+        ("p/Own.kt", OWN),
+        ("q/u.kt", LOCKING),
+        (
+            "z/locks.kt",
+            "package z\n\nclass Lock(val n: Int)\n\nclass Latch(val n: Int)\n",
+        ),
+    ]);
+
+    assert_eq!(callees(&engine, "locks"), one("p/c.kt", "p.Lock", 70));
+    assert_eq!(callees(&engine, "owns"), one("p/Own.kt", "p.Own", 70));
+    assert_eq!(callees(&engine, "goes"), one("p/c.kt", "p.Lock.go", 85));
+    assert_eq!(callees(&engine, "latches"), []);
+    assert_eq!(importers(&engine, "p/c.kt"), ["q/u.kt"]);
+    assert_eq!(importers(&engine, "p/Own.kt"), ["q/u.kt"]);
+    assert_eq!(importers(&engine, "z/locks.kt"), [] as [&str; 0]);
+    assert_eq!(references(&engine, "p.Lock", "q/u.kt"), [7, 7, 11]);
+    assert_eq!(references(&engine, "p.Own", "q/u.kt"), [9, 9]);
 }

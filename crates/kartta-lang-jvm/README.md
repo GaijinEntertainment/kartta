@@ -138,7 +138,8 @@ package's directory. An import that reaches no file of the repository is an impo
 A Kotlin import is read by the naming convention:
 
 - One whose last name starts in upper case, `import fx.model.User`, names a type and includes its file, a `.kt` file of
-  its name as well as a `.java` one.
+  its name as well as a `.java` one. Where no file has the type's name, it includes the nearest one that declares the
+  type under the package of its header.
 - One whose last name starts in lower case after a type, `import fx.util.Strings.join`, names an object's member and
   includes the type's file.
 - One whose last name starts in lower case after a package, `import fx.util.twice`, names a top-level function or

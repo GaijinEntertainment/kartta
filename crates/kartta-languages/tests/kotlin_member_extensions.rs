@@ -391,7 +391,7 @@ fn a_call_that_no_value_in_scope_offers_the_extension_binds_it_only_in_a_lambda_
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            one("p.Counts.toShort", 60),
+            one("p.Counts.toShort", 70),
         ]
     );
 }
