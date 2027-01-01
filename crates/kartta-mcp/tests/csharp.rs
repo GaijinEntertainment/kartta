@@ -2840,6 +2840,220 @@ fn a_type_nested_in_one_a_static_using_names_relative_to_its_namespace_is_read()
     assert!(answers[1].contains("Fx.App.Global.Read"), "{answers:?}");
 }
 
+/// Whether the answer to each of `calls`, a tool and the definition it is asked about, names the definition beside it.
+fn names(files: &[(&str, &str)], calls: &[(&str, &str, &str)]) -> Vec<bool> {
+    let asked: Vec<(&str, Value)> = (calls.iter())
+        .map(|&(tool, name, _)| (tool, json!({ "name": name })))
+        .collect();
+    let answers = answers(files, &asked);
+    (answers.iter().zip(calls))
+        .map(|(answer, (_, _, found))| answer.contains(&format!(r#"qn="{found}""#)))
+        .collect()
+}
+
+#[test]
+fn a_base_is_the_type_of_the_innermost_namespace_around_its_class_that_declares_the_name() {
+    let settings = |namespace: &str| {
+        format!("namespace {namespace} {{ public interface Settings {{ void Apply(); }} }}\n")
+    };
+    let (one, two) = (settings("Fx.One"), settings("Fx.Two"));
+    let files = [
+        ("src/Fx.One/Settings.cs", one.as_str()),
+        ("src/Fx.Two/Settings.cs", two.as_str()),
+        (
+            "src/Fx.One/Setup/QueueSettings.cs",
+            concat!(
+                "namespace Fx.One.Setup\n{\n",
+                "    public class QueueSettings : Settings { public void Apply() { } }\n}\n",
+            ),
+        ),
+        (
+            "src/Fx.Two/Use.cs",
+            concat!(
+                "namespace Fx.Two\n{\n    public class Use\n    {\n",
+                "        public void Run(Settings settings) { settings.Apply(); }\n    }\n}\n",
+            ),
+        ),
+    ];
+
+    assert_eq!(
+        names(
+            &files,
+            &[
+                (
+                    "find_implementations",
+                    "Fx.One.Settings",
+                    "Fx.One.Setup.QueueSettings"
+                ),
+                (
+                    "find_implementations",
+                    "Fx.Two.Settings",
+                    "Fx.One.Setup.QueueSettings"
+                ),
+                ("find_callees", "Fx.Two.Use.Run", "Fx.Two.Settings.Apply"),
+                (
+                    "find_callees",
+                    "Fx.Two.Use.Run",
+                    "Fx.One.Setup.QueueSettings.Apply"
+                ),
+            ]
+        ),
+        [true, false, true, false]
+    );
+}
+
+#[test]
+fn a_base_is_the_type_of_its_own_namespace_before_one_that_a_using_imports() {
+    let base = |namespace: &str| {
+        format!("namespace {namespace} {{ public class Base {{ public void Run() {{ }} }} }}\n")
+    };
+    let (model, app) = (base("Fx.Model"), base("Fx.App"));
+    let far = concat!(
+        "using Fx.Model;\n\nnamespace Fx.App\n{\n    public class Far : Base { }\n\n",
+        "    public class FarUse\n    {\n        public void Call(Far far) { far.Run(); }\n    }\n}\n",
+    );
+    let bound = |files: &[(&str, &str)]| {
+        names(
+            files,
+            &[
+                ("find_implementations", "Fx.App.Base", "Fx.App.Far"),
+                ("find_callees", "Fx.App.FarUse.Call", "Fx.App.Base.Run"),
+                ("find_implementations", "Fx.Model.Base", "Fx.App.Far"),
+                ("find_callees", "Fx.App.FarUse.Call", "Fx.Model.Base.Run"),
+            ],
+        )
+    };
+    let imported = [
+        ("Fx.csproj", "<Project />\n"),
+        ("Model/Base.cs", model.as_str()),
+        ("App/Far.cs", far),
+    ];
+
+    assert_eq!(
+        bound(&[&imported[..], &[("App/Base.cs", &app)]].concat()),
+        [true, true, false, false]
+    );
+    assert_eq!(
+        bound(&[&imported[..], &[("Tests/Base.cs", &app)]].concat()),
+        [false, false, true, true],
+        "test code is built apart, so its type hides none from code outside it"
+    );
+    let inside = far.replace("using Fx.Model;\n\n", "").replace(
+        "{\n    public class Far",
+        "{\n    using Fx.Model;\n\n    public class Far",
+    );
+    let outer = base("Fx");
+    let nested = [
+        ("Fx.csproj", "<Project />\n"),
+        ("Model/Base.cs", model.as_str()),
+        ("Base.cs", outer.as_str()),
+        ("App/Far.cs", inside.as_str()),
+    ];
+    assert_eq!(
+        names(
+            &nested,
+            &[
+                ("find_implementations", "Fx.Base", "Fx.App.Far"),
+                ("find_implementations", "Fx.Model.Base", "Fx.App.Far"),
+            ]
+        ),
+        [false, true],
+        "a directive inside the namespace comes before the namespace around it"
+    );
+}
+
+#[test]
+fn a_base_that_no_namespace_or_using_brings_is_every_type_of_the_name_as_near() {
+    let base = |namespace: &str| {
+        format!("namespace {namespace} {{ public class Base {{ public void Run() {{ }} }} }}\n")
+    };
+    let (one, two) = (base("Fx.One"), base("Fx.Two"));
+
+    assert_eq!(
+        names(
+            &[
+                ("Fx.csproj", "<Project />\n"),
+                ("One/Base.cs", &one),
+                ("Two/Base.cs", &two),
+                (
+                    "App/Far.cs",
+                    "namespace Fx.App { public class Far : Base { } }\n"
+                ),
+                (
+                    "App/Told.cs",
+                    "using Fx.One;\nnamespace Fx.App { public class Told : Base { } }\n"
+                ),
+            ],
+            &[
+                ("find_implementations", "Fx.One.Base", "Fx.App.Far"),
+                ("find_implementations", "Fx.Two.Base", "Fx.App.Far"),
+                ("find_implementations", "Fx.One.Base", "Fx.App.Told"),
+                ("find_implementations", "Fx.Two.Base", "Fx.App.Told"),
+            ]
+        ),
+        [true, true, true, false]
+    );
+}
+
+#[test]
+fn a_call_on_base_binds_the_class_that_the_namespaces_around_its_class_or_its_qualifier_name() {
+    let root = |namespace: &str| {
+        format!(
+            "namespace {namespace} {{ public class Root {{ public virtual void Run() {{ }} }} }}\n"
+        )
+    };
+    let (outer, core, other) = (root("Fx"), root("Fx.Core"), root("Fx.Other"));
+    let leaf = |namespace: &str, base: &str| {
+        format!(
+            "namespace {namespace}\n{{\n    public class Leaf : {base}\n    {{\n        \
+             public override void Run() {{ base.Run(); }}\n    }}\n}}\n"
+        )
+    };
+    let (enclosed, qualified) = (leaf("Fx.App", "Root"), leaf("Fx.Other", "Fx.Core.Root"));
+    let files = [
+        ("Fx.csproj", "<Project />\n"),
+        ("Root.cs", outer.as_str()),
+        ("Core/Root.cs", core.as_str()),
+        ("Other/Root.cs", other.as_str()),
+        ("App/Leaf.cs", enclosed.as_str()),
+        ("Other/Leaf.cs", qualified.as_str()),
+    ];
+
+    assert_eq!(
+        names(
+            &files,
+            &[
+                ("find_callees", "Fx.App.Leaf.Run", "Fx.Root.Run"),
+                ("find_callees", "Fx.Other.Leaf.Run", "Fx.Core.Root.Run"),
+                ("find_callees", "Fx.Other.Leaf.Run", "Fx.Other.Root.Run"),
+            ]
+        ),
+        [true, true, false]
+    );
+}
+
+#[test]
+fn a_base_nested_beside_its_class_is_the_one_of_the_type_around_it_and_no_other_of_its_file() {
+    let source = concat!(
+        "namespace Fx;\n\npublic class First\n{\n    public class Base { public int Count; }\n}\n\n",
+        "public class Second\n{\n    public class Base { public int Count; }\n",
+        "    public class Leaf : Base { }\n    public int Read(Leaf leaf) { return leaf.Count; }\n}\n",
+    );
+
+    assert_eq!(
+        names(
+            &[("Nested.cs", source)],
+            &[
+                ("find_implementations", "Fx.First.Base", "Fx.Second.Leaf"),
+                ("find_implementations", "Fx.Second.Base", "Fx.Second.Leaf"),
+                ("find_references", "Fx.First.Base.Count", "Fx.Second.Read"),
+                ("find_references", "Fx.Second.Base.Count", "Fx.Second.Read"),
+            ]
+        ),
+        [false, true, false, true]
+    );
+}
+
 #[test]
 fn a_property_whose_accessor_has_a_body_and_no_caller_says_no_read_or_write_binds_it() {
     let answers = answers(

@@ -93,7 +93,8 @@
 //! local, of a field or a property of a type around the call, which holds a delegate, or of a local function, and
 //! `nameof`, record no call. A type names a class by its last name, `User` for `Fx.Models.User`, a using alias by the
 //! type it stands for; only the receiver of a use keeps the namespaces and the types that qualify it, which tell the
-//! class from its namesakes.
+//! class from its namesakes. A base is the type that the innermost namespace or type around the class declares by that
+//! name, or that a using directive brings there.
 //!
 //! A field or a property read or written by its simple name, through `this` or `base`, or on a value whose type the
 //! file names, and a type named in a declaration, a base list, a type argument, a cast, `as`, `typeof` or an attribute,

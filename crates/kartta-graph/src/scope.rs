@@ -998,14 +998,20 @@ impl Cascade<'_> {
             .parents_of(child.index)
             .iter()
             .filter_map(|parent| {
-                let written = self.graph.strings.resolve(parent.written);
-                Some(DeclaredBase {
-                    owner: self.base_owner(child, written, hands_members_on)?,
-                    written: parent.written,
-                    written_from_root: parent.written_from_root,
-                })
+                let spelled = self.graph.strings.resolve(parent.written);
+                let owner = self.base_owner(child, spelled, hands_members_on)?;
+                Some(self.declared_base(child, parent, owner))
             })
             .collect()
+    }
+
+    fn declared_base(&self, child: SymbolAt, parent: &Parent, owner: Str) -> DeclaredBase {
+        let (written, written_from_root) = self.parent_from_root(child, parent);
+        DeclaredBase {
+            owner,
+            written,
+            written_from_root,
+        }
     }
 
     fn ancestors_of(&self, own: Str, caller_type: Option<SymbolAt>) -> Option<Rc<Ancestors>> {
@@ -2440,11 +2446,7 @@ impl Cascade<'_> {
         let Some(owner) = self.parent_name(ty, parent.written) else {
             return false;
         };
-        let base = DeclaredBase {
-            owner,
-            written: parent.written,
-            written_from_root: parent.written_from_root,
-        };
+        let base = self.declared_base(ty, parent, owner);
         self.named(owner).iter().any(|&at| self.sees(ty.file, at))
             && self.base_types(base, ty, |_| true).is_empty()
     }
@@ -3026,12 +3028,7 @@ impl Cascade<'_> {
         let Some(owner) = self.parent_name(ty, parent.written) else {
             return Vec::new();
         };
-        let base = DeclaredBase {
-            owner,
-            written: parent.written,
-            written_from_root: parent.written_from_root,
-        };
-        self.base_types(base, ty, admitted)
+        self.base_types(self.declared_base(ty, parent, owner), ty, admitted)
     }
 
     // constraint: a parent is often a class of another module, which no scope around the child spells, so the walk

@@ -15,7 +15,7 @@ use crate::resolve::{
     Bound, Call, Cascade, Meaning, THROUGH_INCLUDES_MAX_DEFINITIONS, UseMiss, derived, derives,
 };
 use crate::scope::{Scoped, Shape, fields_spelled};
-use crate::stored::SymbolAt;
+use crate::stored::{Parent, SymbolAt};
 use crate::strings::Str;
 use crate::twins::{Twin, kept, unargued};
 
@@ -825,18 +825,19 @@ impl<'g> Cascade<'g> {
         in_scope: impl Fn(SymbolAt) -> bool,
     ) -> Option<SymbolAt> {
         let file = scope.file;
-        if let Some(ty) = self.types_named(file, written).find(|&ty| in_scope(ty)) {
+        let around = self.declared_around(scope, written);
+        let is_nearest = |&ty: &SymbolAt| {
+            in_scope(ty)
+                && around
+                    .is_none_or(|(_, held)| self.qualified_name(ty) == self.qualified_name(held))
+        };
+        if let Some(ty) = self.types_named(file, written).find(is_nearest) {
             return Some(ty);
         }
         if self.conventions.include_reach == IncludeReach::Script {
             return self.type_pasted_into(file, written, in_scope);
         }
-        let includes = self.includes(file);
-        let declared = includes
-            .iter()
-            .filter_map(|&included| self.types_named(included, written).find(|&ty| in_scope(ty)));
-        let class_of = |ty| Some(self.qualified_name(ty));
-        if let Some(ty) = (self.nearest_import((scope, written), declared, class_of)).ok()? {
+        if let Some(ty) = self.imported_type_of((scope, written), &in_scope).ok()? {
             return Some(ty);
         }
         let dirs = OnceCell::new();
@@ -903,18 +904,57 @@ impl<'g> Cascade<'g> {
         written: Str,
         (class, included): (Option<&str>, u32),
     ) -> bool {
+        self.declared_around(scope, written)
+            .is_some_and(|(depth, held)| {
+                Some(self.qualified_name(held)) != class
+                    && self.directive_depth(scope, (class, included)) <= depth
+            })
+    }
+
+    /// Under [`NamespaceTypes::Enclosing`], a type that `written` names in the innermost namespace or type around
+    /// `scope` that declares one, after the length of that namespace's name; `None` where none around it does.
+    fn declared_around(&self, scope: SymbolAt, written: Str) -> Option<(usize, SymbolAt)> {
         if self.conventions.namespace_types != NamespaceTypes::Enclosing {
-            return false;
+            return None;
         }
         let in_test = self.graph.flags(scope).is_test();
-        let innermost = (self.last_named(written).iter().copied())
+        (self.last_named(written).iter().copied())
             .filter(|&ty| in_test || !self.graph.flags(ty).is_test())
             .filter(|&ty| self.is_type_spelled(ty, written))
             .filter_map(|ty| Some((self.namespace_depth(scope, ty, written)?, ty)))
-            .max_by_key(|&(depth, _)| depth);
-        innermost.is_some_and(|(depth, held)| {
-            Some(self.qualified_name(held)) != class
-                && self.directive_depth(scope, (class, included)) <= depth
+            .max_by_key(|&(depth, _)| depth)
+    }
+
+    // constraint: C# looks a base up as any other type name, from the scope around the class that writes it, standard
+    // `basic-concepts.md`:1007-1020
+    /// The name of `parent`, which `child` writes, and whether it is written from the root: under
+    /// [`NamespaceTypes::Enclosing`], where a using directive or a namespace around `child` brings a type of the name,
+    /// the qualified name of that type.
+    pub(crate) fn parent_from_root(&self, child: SymbolAt, parent: &Parent) -> (Str, bool) {
+        if parent.written_from_root || self.conventions.namespace_types != NamespaceTypes::Enclosing
+        {
+            return (parent.written, parent.written_from_root);
+        }
+        let imported = self.imported_type_of((child, parent.written), |_| true);
+        let held = || Some(self.declared_around(child, parent.written)?.1);
+        (imported.ok().flatten().or_else(held)).map_or((parent.written, false), |ty| {
+            (self.graph.sym(ty).qualified_name, true)
+        })
+    }
+
+    /// The type of a file that `scope`'s includes that `written` names there, as [`Self::nearest_import`] picks it.
+    fn imported_type_of(
+        &self,
+        (scope, written): (SymbolAt, Str),
+        in_scope: impl Fn(SymbolAt) -> bool,
+    ) -> Result<Option<SymbolAt>, UseMiss> {
+        let (includes, named) = (self.includes(scope.file), self.last_named(written));
+        let declared = includes.iter().filter_map(|&included| {
+            let mut types = self.graph.in_file(named, included).iter().copied();
+            types.find(|&ty| self.is_type_spelled(ty, written) && in_scope(ty))
+        });
+        self.nearest_import((scope, written), declared, |ty| {
+            Some(self.qualified_name(ty))
         })
     }
 

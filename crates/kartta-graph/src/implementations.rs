@@ -146,10 +146,12 @@ impl Graph {
     /// hold one, the innermost decides. Where a language nests scopes, as C++ namespaces do, the same lookup runs out
     /// to the root, and the innermost scope that holds a type of the parent's spelling decides. A parent written from
     /// the root, as every parent is under [`ParentSpelling::FromRoot`](kartta_lang::ParentSpelling::FromRoot), names
-    /// the type of exactly that qualified name. Elsewhere, and for a parent those lookups do not reach, it names the
-    /// type of that name nearest the file: in it, then in the files it includes, then in its directory, then anywhere,
-    /// whose qualified name ends with what a qualified parent spells; types of the name tied at the nearest of those
-    /// each count the parent. Where a language implements an interface by method sets, as Go does, a type that
+    /// the type of exactly that qualified name. A C# parent names the type that the innermost namespace or type around
+    /// its own type declares, or that a using directive brings there. Elsewhere, and for a parent those lookups do
+    /// not reach, it names the type of that name nearest the file: in it, then in the files it includes, then in its
+    /// directory, then anywhere, whose qualified name ends with what a qualified parent spells; types of the name
+    /// tied at the nearest of those each count the parent. Where a language implements an interface by method sets, as
+    /// Go does, a type that
     /// implements the interface asked about by its methods alone, read as [`Graph::callers`] reads such a type, is one
     /// parent away from it too, marked [`Implementor::by_method_set`]; a method an embedded field promotes counts for
     /// none. Where a language registers a class as a subclass of a type
@@ -892,9 +894,12 @@ impl Types<'_> {
                 return (Vec::new(), false);
             }
         }
-        if parent.written_from_root {
-            let named = self.nearest_of_its_name(child.file, Spelling::FromRoot(written), asked);
-            return (named, false);
+        let (named, written_from_root) = self.cascade.parent_from_root(child, parent);
+        if written_from_root {
+            let named = self.graph.strings.resolve(named);
+            let named = named.trim_start_matches(QUALIFIER_SEPARATORS);
+            let types = self.nearest_of_its_name(child.file, Spelling::FromRoot(named), asked);
+            return (types, false);
         }
         (self.named_from_scopes(child, written, asked), false)
     }
