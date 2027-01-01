@@ -839,11 +839,15 @@ impl<'s> Emitter<'s> {
         self.push_type_barrier(node);
     }
 
-    /// Declares an alias, with the types it names as its value type.
+    /// Declares an alias, with the types it names as its value type: `| ?` for `any`, and none for any other type that
+    /// has no name to give.
     fn type_alias(&mut self, node: Node<'_>) {
-        let named = (node.child_by_field_name("value"))
-            .and_then(|value| self.spelled_union(value))
-            .filter(|union| union != "|");
+        let named = node.child_by_field_name("value").and_then(|value| {
+            if &self.source[value.byte_range()] == b"any" {
+                return Some("| ?".to_owned());
+            }
+            self.spelled_union(value).filter(|union| union != "|")
+        });
         let alias = self.type_declaration(node, SymbolKind::TypeAlias, Vec::new());
         if let (Some(alias), Some(named)) = (alias, named) {
             self.raw.symbols[alias.0 as usize].value_types = vec![named];

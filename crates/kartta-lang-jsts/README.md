@@ -169,9 +169,13 @@ file it imports exports as `answer`, through that file's re-exports too. A name 
 A default import binds what the file exports as `default`: a definition, or the name that `export default` gives. Where
 the default is an expression, it binds the file's value of the imported name.
 
-A class or a type a file names, `Shape` or `ns.Shape`, is the one the file declares or imports, and an import gives
-only what the imported file exports. An alias is the types it names. Where the file neither declares nor imports the
-name, or the imported file shows no type of it, a type of the name elsewhere answers as likely.
+A class or a type a file names, `Shape` or `ns.Shape`, is the one the file declares or imports, and an import gives only
+what the imported file exports. Where the file neither declares nor imports the name, or the imported file shows no type
+of it, a type of the name elsewhere answers as likely.
+
+An alias is the types it names. An alias written exactly `any`, `type Loose = any`, or one that leads to such an alias,
+is `any`: a call on a value of it, and a use of a property, go the way of one on a value written `any`. `(any)` and
+`any | undefined` are no such alias.
 
 ## Fingerprint
 

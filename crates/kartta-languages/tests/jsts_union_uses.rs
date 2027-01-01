@@ -233,6 +233,50 @@ fn a_property_on_a_union_of_no_type_that_has_it_binds_nothing() {
     }
 }
 
+#[test]
+fn a_property_on_an_alias_of_any_binds_as_one_on_a_value_of_any() {
+    let user = "import type { Loose } from './names.js';
+
+export class Circle {
+  sides = 0;
+
+  own(): number {
+    return this.sides;
+  }
+
+  plain(held: any): number {
+    return held.sides;
+  }
+
+  alias(held: Loose): number {
+    return held.sides;
+  }
+}
+";
+    let (_tree, engine) = build(&[
+        ("names.ts", "export type Loose = any;\n"),
+        ("user.ts", user),
+    ]);
+
+    let (_, graph) = engine
+        .graph_of("user.ts")
+        .expect("a language claims the file");
+    let references = graph
+        .references(
+            Selector::new("Circle.sides", Some("user.ts")),
+            SiteQuery::new(usize::MAX),
+        )
+        .expect("the name is defined");
+    let bound: Vec<&str> = (references.sites.iter())
+        .map(|site| site.site_of.name)
+        .collect();
+    assert_eq!(bound, ["own"]);
+    let unbound: Vec<&str> = (references.ambiguous_sites.iter())
+        .map(|site| site.site_of.name)
+        .collect();
+    assert_eq!(unbound, ["plain", "alias"]);
+}
+
 /// Two types that each have `sides`, so that the name alone tells no owner.
 const NAMESAKES: &str = "export class Shape {\n  sides = 4;\n\n  area(): number {\n    return 1;\n  }\n}\n\n\
      export class Square {\n  sides = 4;\n  edge = 1;\n}\n";

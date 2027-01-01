@@ -276,9 +276,16 @@ impl<'g> Cascade<'g> {
             (Some(_), Some(_)) => return Err(UseMiss::Ambiguous),
             (None, _) => {}
         }
-        let ty = self
-            .type_seen_from(site, owner, |_| true)
-            .ok_or(UseMiss::Elsewhere)?;
+        let Some(ty) = self.type_seen_from(site, owner, |_| true) else {
+            let is_of_any = self.reads_types_through_imports()
+                && (self.held_types(site, owner, Meaning::Type).iter())
+                    .any(|held| held.name == Str::EMPTY);
+            return Err(if is_of_any {
+                UseMiss::Ambiguous
+            } else {
+                UseMiss::Elsewhere
+            });
+        };
         if let Some(at) = self.declared_by(ty, name) {
             return Ok((at, confidence::RECEIVER));
         }
