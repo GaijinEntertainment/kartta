@@ -1747,7 +1747,7 @@ pub struct Stopped {
 
 /// What one [`Index::refresh`] or [`Index::refresh_paths`] reports: what it walked, what its walks could not read,
 /// which regular files it added and removed, and which ids the index stopped answering for.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct RefreshOutcome {
     /// What the refresh could not read, as [`BuildOutcome::errors`] reports it for a build.
     pub errors: Vec<BuildError>,
