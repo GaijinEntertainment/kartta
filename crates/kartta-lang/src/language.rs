@@ -1604,7 +1604,9 @@ pub enum ValueUses {
     Declared,
     /// In the one file of those the use's file includes that exports the name outside every body and owner, else in
     /// the definition a re-export chain from them renames, else in the one included file that declares the name
-    /// without exporting it: a module imports a name from the module that exports it.
+    /// without exporting it: a module imports a name from the module that exports it. A use of a name that an import of
+    /// its file binds to code outside the graph binds none, except under [`FreeFunctions::Imported`], where an import
+    /// that names no file can name a member of a package the graph holds.
     Imported,
     /// As [`ValueUses::Imported`], else, where no file the use's file includes declares the name, in the one file of
     /// those its includes reach in turn that declares the name outside every body and owner, whatever its kind: a file

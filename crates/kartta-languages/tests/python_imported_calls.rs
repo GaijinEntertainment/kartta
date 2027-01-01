@@ -812,6 +812,50 @@ fn a_package_that_takes_a_name_from_itself_reads_the_submodule() {
 }
 
 #[test]
+fn a_use_of_a_name_an_outside_module_gives_lists_under_no_namesake() {
+    let kit = (
+        "kit.py",
+        "class Sequence:\n    pass\n\n\ndef aid():\n    return 1\n",
+    );
+    let rest = "\n\nclass Row(Sequence):\n    pass\n\n\ndef run(items: Sequence):\n    \
+                return isinstance(items, Sequence)\n";
+    let stand_in = "from kit import aid\n\ntry:\n    from typing import Sequence\nexcept ImportError:\n    \
+                    class Sequence:\n        pass\n";
+    for (imports, target, uses) in [
+        (
+            "from typing import Sequence\n\nfrom kit import aid\n",
+            "kit.Sequence",
+            vec![],
+        ),
+        (
+            "from kit import Sequence, aid\n",
+            "kit.Sequence",
+            vec![("app.Row", 95), ("app.run", 95), ("app.run", 95)],
+        ),
+        (
+            stand_in,
+            "app.Sequence",
+            vec![("app.Row", 80), ("app.run", 80), ("app.run", 80)],
+        ),
+    ] {
+        let tree = tempfile::tempdir().expect("a temporary directory");
+        for file in [kit, ("app.py", &*format!("{imports}{rest}"))] {
+            write(tree.path(), file);
+        }
+        let engine = build(tree.path());
+        let (_, graph) = engine.graph_of("app.py").expect("Python claims the file");
+        let references = graph
+            .references(target, SiteQuery::new(usize::MAX))
+            .expect("the name is defined");
+        let found: Vec<(&str, u8)> = (references.sites.iter())
+            .map(|site| (site.site_of.qualified_name, site.confidence))
+            .collect();
+
+        assert_eq!(found, uses, "{imports}");
+    }
+}
+
+#[test]
 fn a_use_of_a_name_that_held_a_value_before_its_class_lists_under_the_class() {
     let tree = tempfile::tempdir().expect("a temporary directory");
     let app = "Other = Flag = None\n\n\nclass Flag:\n    pass\n\n\ndef run():\n    return [Flag, Other]\n";

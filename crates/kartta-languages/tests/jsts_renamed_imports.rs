@@ -182,6 +182,27 @@ fn a_renamed_import_of_a_path_that_resolves_to_no_file_binds_nothing() {
 }
 
 #[test]
+fn a_use_of_a_name_a_package_gives_lists_under_no_namesake_of_an_included_file() {
+    let (_tree, engine) = build(&[
+        (
+            "src/kinds.ts",
+            "export enum Kind {\n  One,\n}\n\nexport const limit = 2\n",
+        ),
+        (
+            "src/user.ts",
+            "import { Kind } from 'kit'\nimport { limit } from './kinds'\n\n\
+             export function first() {\n  return [Kind, limit]\n}\n",
+        ),
+    ]);
+
+    assert_eq!(sites(&engine, "src/kinds.ts", "Kind"), []);
+    assert_eq!(
+        sites(&engine, "src/kinds.ts", "limit"),
+        [("src/user.ts", "first", 5, false)]
+    );
+}
+
+#[test]
 fn a_member_written_on_a_renamed_import_reaches_no_top_level_namesake_of_its_file() {
     let (_tree, engine) = build(&[
         (
