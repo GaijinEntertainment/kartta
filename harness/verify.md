@@ -63,8 +63,10 @@ sections **Machine budget**, **Hard rules** and **The kartta MCP** too: they hol
   checkout as it stands, uncommitted edits included: an uncommitted variant needs no harness of its own.
 - `harness edges delta <base.tsv> <head.tsv> --show all --sample <n> --root <tree>` counts the pairs added, removed and
   moved, and prints `n` of each with its source line; `--show removed --unbound` keeps the removed pairs whose line
-  binds nothing now. `harness symbols extracts` does the same for `extracts` dumps, per field, and
-  `harness symbols symfield` lists the symbols whose one field, `exported` say, moved in place.
+  binds nothing now. `harness edges calls <base.tsv> <head.tsv> --sample <n> --root <tree>` tells of two `calls` dumps
+  which calls gained a binding, lost one or moved to another definition. `harness symbols extracts` does the same for
+  `extracts` dumps, per field, and `harness symbols symfield` lists the symbols whose one field, `exported` say, moved
+  in place.
 
 ## What a change owes
 

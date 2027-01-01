@@ -23,8 +23,8 @@ edited while its bin builds is refused after the build. --same prints one line t
 a key, and so every dump, with exit 0 when they do and 1 when they do not.
 
 The dump bins write a TSV that `harness edges delta` (edges, sites, implementors, includes),
-`harness symbols extracts` (extracts), `harness edges ambiguous` (ambiguous) or `harness edges unbound` (unbound)
-compares:
+`harness symbols extracts` (extracts), `harness edges ambiguous` (ambiguous), `harness edges unbound` (unbound) or
+`harness edges calls` (calls) compares:
   edges     every call pair of one language family, self-calls included
   sites     every use outside a call of one language family, one row per site and access
   implementors  every one-deep implementor pair of one language family, the implementor as the caller
@@ -33,7 +33,7 @@ compares:
   ambiguous every definition of one language family with calls or uses that bound none because several may be meant
   unbound   every call site of one language family that bound nothing, with its reason
   calls     every call record of one language family, one row each with its receiver, whether it is bare, and the
-            definition it binds or why it binds none; read with rg or awk, no action compares two
+            definition it binds or why it binds none
   defs      every definition of one language family, with its kind and its start and end lines, which readers join
             to the dumps above on file, qualified name and start line
   implementations  every type of one language family with implementors or blanket impls, as find_usages lists them:

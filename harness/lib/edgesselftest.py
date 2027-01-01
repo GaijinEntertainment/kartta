@@ -6,14 +6,15 @@ for a Rust fixture before and after a third method joins an ambiguous call, and 
 moved, by direction, and those it samples. It runs `edges delta` and `edges edgenorm` over hand-written dumps and checks
 the counts, pools, classes and samples they print. It runs `edges unbound` over pairs of `unbound` lists and `edges`
 dumps, and checks the sites it keeps, the moves it counts between reasons, those it samples and the rows it joins to a
-miss. It runs `edges pooled` over hand-written dumps of a small tree and checks the added, removed and moved pairs it
-counts, those its tier sets, floors, source and declaration filters keep, and the verdicts it carries from an earlier
-`pooled` or `delta` sample, and `edges between` over one such dump and checks the pairs its source and tier filters keep
-and the rows it cannot read. It runs `edges delta --context` and `edges pooled --context` over a C# fixture of the
-field, property, parameter, local and cast receivers ADR 3.242 lists, and over a Rust local call and a Go method, with a
-stand-in for the `extract` bin, and checks the receiver, target and owner they print under each pair, what they say of a
-file, a call or a definition missing, and the bin's runs. It runs `edges interact` over four `edges` dumps and checks
-the pairs one base alone adds.
+miss. It runs `edges calls` over a pair of `calls` dumps and checks the kind each call lands in, the calls one side
+alone holds and the samples. It runs `edges pooled` over hand-written dumps of a small tree and checks the added,
+removed and moved pairs it counts, those its tier sets, floors, source and declaration filters keep, and the verdicts it
+carries from an earlier `pooled` or `delta` sample, and `edges between` over one such dump and checks the pairs its
+source and tier filters keep and the rows it cannot read. It runs `edges delta --context` and `edges pooled --context`
+over a C# fixture of the field, property, parameter, local and cast receivers ADR 3.242 lists, and over a Rust local
+call and a Go method, with a stand-in for the `extract` bin, and checks the receiver, target and owner they print under
+each pair, what they say of a file, a call or a definition missing, and the bin's runs. It runs `edges interact` over
+four `edges` dumps and checks the pairs one base alone adds.
 It runs `edges fields` over a hand-written delta and tree, and checks the keys it tallies
 by owner and field, the rows it sets apart and the owners it finds declared twice. It runs `edges reach` over a
 hand-written delta, `includes` dump and tree, and checks the class each pair lands in, the unresolved includes it
@@ -565,6 +566,110 @@ class Unbound(unittest.TestCase):
             "removed rows=7 (pairs=6) by their line in tip: Undefined=2 binds=2 -=1 Ambiguous=1 unmatched:Undefined=1",
             "added rows=3 (pairs=3) by their line in base: binds=2 Ambiguous=1",
         ])
+
+
+CALLSDIFF = Path(__file__).resolve().parent / "callsdiff.py"
+CALLED_BASE = (
+    "app.py\trun\t1\t2\tlog\t<none>\ttrue\t-\t-\t-\tundefined\n"
+    "app.py\trun\t1\t3\tsave\tstore\tfalse\tdb.py\tStore.save\t4\t60\n"
+    "app.py\trun\t1\t3\tsave\tstore\tfalse\t-\t-\t-\tambiguous\n"
+    "app.py\trun\t1\t4\tload\tstore\tfalse\tdb.py\tStore.load\t8\t50\n"
+    "app.py\trun\t1\t5\tstop\tstore\tfalse\tdb.py\tStore.stop\t9\t50\n"
+    "app.py\trun\t1\t6\topen\tstore\tfalse\t-\t-\t-\tambiguous\n"
+    "app.py\trun\t1\t7\tkeep\t<none>\ttrue\tapp.py\tkeep\t20\t80\n"
+    "app.py\trun\t1\t8\tput\tstore\tfalse\t-\t-\t-\tambiguous\n"
+    "app.py\trun\t1\t8\tput\tother\tfalse\tdb.py\tStore.put\t12\t60\n"
+    "app.py\told\t9\t10\tkeep\t<none>\ttrue\tapp.py\tkeep\t20\t80\n"
+)
+CALLED_TIP = (
+    "app.py\trun\t1\t2\tlog\t<none>\ttrue\tapp.py\tlog\t30\t80\n"
+    "app.py\trun\t1\t3\tsave\tstore\tfalse\tdb.py\tStore.save\t4\t60\n"
+    "app.py\trun\t1\t3\tsave\tstore\tfalse\tdb.py\tCache.save\t14\t90\n"
+    "app.py\trun\t1\t4\tload\tstore\tfalse\tdb.py\tCache.load\t18\t50\n"
+    "app.py\trun\t1\t5\tstop\tstore\tfalse\tdb.py\tStore.stop\t9\t90\n"
+    "app.py\trun\t1\t6\topen\tstore\tfalse\t-\t-\t-\tundefined\n"
+    "app.py\trun\t1\t7\tkeep\t<none>\ttrue\t-\t-\t-\tundefined\n"
+    "app.py\trun\t1\t8\tput\tStore()|store\tfalse\tdb.py\tStore.put\t12\t85\n"
+    "app.py\trun\t1\t8\tput\tother\tfalse\tdb.py\tStore.put\t12\t60\n"
+    "app.py\tnew\t9\t10\tkeep\t<none>\ttrue\tapp.py\tkeep\t20\t80\n"
+    "app.py\tnew\t9\t11\tkeep\t<none>\ttrue\tapp.py\tkeep\t20\t80\n"
+)
+
+
+class Calls(unittest.TestCase):
+    def setUp(self):
+        held = tempfile.TemporaryDirectory(prefix="calls-selftest.")
+        self.addCleanup(held.cleanup)
+        self.root = Path(held.name)
+        (self.root / "app.py").write_text("def run(store):\n    log()\n    store.save(); store.save()\n"
+                                          "    store.load()\n", encoding="utf-8")
+
+    def compare(self, *args, base=CALLED_BASE, tip=CALLED_TIP):
+        for name, text in (("base.tsv", base), ("tip.tsv", tip)):
+            (self.root / name).write_text(text, encoding="utf-8")
+        return subprocess.run([sys.executable, str(CALLSDIFF), str(self.root / "base.tsv"), str(self.root / "tip.tsv"),
+                               *args], capture_output=True, text=True, encoding="utf-8")
+
+    def test_each_pair_lands_in_one_kind_and_the_calls_of_one_side_are_counted_apart(self):
+        done = self.compare()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), [
+            "calls base=10 tip=11 paired=9 respelled=1 only_base=1 only_tip=2",
+            "gained=3 (ambiguous -> 85: 1, ambiguous -> 90: 1, undefined -> 80: 1)",
+            "lost=1 (80 -> undefined: 1)",
+            "moved=1 (50 -> 50: 1)",
+            "confidence=1 (50 -> 90: 1)",
+            "reason=1 (ambiguous -> undefined: 1)",
+            "kept=2",
+        ])
+
+    def test_calls_left_over_pair_in_the_order_of_the_dump(self):
+        row = "app.py\trun\t1\t2\tsave\t{}\tfalse\tdb.py\tStore.save\t{}\t80\n"
+        base, tip = ("".join(row.format(receiver, line) for line, receiver in enumerate(receivers, 1))
+                     for receivers in ("aba", "axy"))
+        self.assertEqual(self.compare(base=base, tip=tip).stdout.splitlines(), [
+            "calls base=3 tip=3 paired=3 respelled=2 only_base=0 only_tip=0",
+            "gained=0", "lost=0", "moved=0", "confidence=0", "reason=0", "kept=3",
+        ])
+
+    def test_a_sample_names_both_bindings_and_the_source_line(self):
+        done = self.compare("--sample", "9", "--root", str(self.root))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        lines = done.stdout.splitlines()[7:]
+        self.assertEqual(sorted(lines[1:7]), [
+            "    | ?",
+            "    | log()",
+            "    | store.save(); store.save()",
+            "app.py:2 run calls log: undefined -> 80 log @ app.py:30",
+            "app.py:3 run calls save on store: ambiguous -> 90 Cache.save @ db.py:14",
+            "app.py:8 run calls put on Store()|store: ambiguous -> 85 Store.put @ db.py:12",
+        ])
+        self.assertEqual([lines[0], *lines[7:]], [
+            "gained sample: 3 of 3 calls, seed 203",
+            "lost sample: 1 of 1 calls, seed 203",
+            "app.py:7 run calls keep: 80 keep @ app.py:20 -> undefined",
+            "    | ?",
+            "moved sample: 1 of 1 calls, seed 203",
+            "app.py:4 run calls load on store: 50 Store.load @ db.py:8 -> 50 Cache.load @ db.py:18",
+            "    | store.load()",
+        ])
+
+    def test_a_sample_below_its_pool_draws_by_its_seed(self):
+        drawn = {seed: self.compare("--sample", "1", "--seed", str(seed)).stdout.splitlines()[8] for seed in range(8)}
+        self.assertEqual(len(set(drawn.values())), 3, drawn)
+        self.assertEqual(self.compare("--sample", "1", "--seed", "3").stdout.splitlines()[8], drawn[3])
+
+    def test_a_name_reads_back_from_its_escapes_and_prints_on_one_line(self):
+        row = "a.php\tApp\\\\tests\t1\t2\tgo\t'a\\tb'\tfalse\t"
+        done = self.compare("--sample", "1", base=row + "-\t-\t-\tundefined\n", tip=row + "b.php\tApp\\\\go\t3\t60\n")
+        self.assertIn("a.php:2 App\\tests calls go on 'a\\tb': undefined -> 60 App\\go @ b.php:3",
+                      done.stdout.splitlines())
+
+    def test_another_dump_and_a_negative_sample_are_refused(self):
+        done = self.compare(base=EDGES_BASE)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("base.tsv: a row without the 11 cells of a `calls` dump", done.stderr)
+        self.assertEqual(self.compare("--sample", "-1").returncode, 2)
 
 
 class Tree(unittest.TestCase):
