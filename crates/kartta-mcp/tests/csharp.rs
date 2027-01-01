@@ -13,7 +13,7 @@ mod common;
 
 use serde_json::{Value, json};
 
-use common::{Client, tree};
+use common::{Client, tree, unsearched_names};
 
 const C_CS: &str =
     "namespace Fx;\n\npublic class C {\n    public int CsharpTwice(int x) { return x * 2; }\n}\n";
@@ -1188,6 +1188,7 @@ fn a_constructor_a_construction_reaches_is_not_unused_and_a_namesake_class_s_con
                 r#"<symbol name="Store" qn="Gx.Store.Store" kind="method" lang="csharp" loc="Gx/Store.cs:5" "#,
                 r#"exported="true" name_used_elsewhere="true"/>"#,
             ),
+            &unsearched_names(3),
             "</unused>",
         ]),]
     );
@@ -1940,6 +1941,7 @@ fn a_registration_the_container_constructs_from_reaches_every_constructor_of_its
                     r#"<symbol name="Register" qn="Fx.Setup.Register" kind="method" lang="csharp" "#,
                     r#"loc="Fx/Services.cs:24-29" exported="true"/>"#,
                 ),
+                &unsearched_names(3),
                 "</unused>",
             ]),
             lines(&[

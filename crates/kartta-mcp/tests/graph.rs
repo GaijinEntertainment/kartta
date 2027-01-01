@@ -15,7 +15,7 @@ use std::fmt::Write;
 
 use serde_json::{Value, json};
 
-use common::{AN_INCLUDE_TWO_HEADERS_MATCH, Client, go_module, rooted, tree};
+use common::{AN_INCLUDE_TWO_HEADERS_MATCH, Client, go_module, rooted, tree, unsearched_names};
 
 const NOT_HELD: &str =
     "no indexed language claims this file, so no code graph holds it - read or grep it";
@@ -9249,12 +9249,14 @@ fn find_unused_lists_what_nothing_reaches_and_counts_what_it_did_not_judge() {
                     r#"<symbol name="Helper" qn="pkg.Helper" kind="function" lang="go" loc="pkg/pkg.go:3" "#,
                     r#"exported="true" name_used_elsewhere="true"/>"#,
                 ),
+                &unsearched_names(1),
                 "</unused>",
             ]),
             lines(&[
                 r#"<unused total="2" shown="1" truncated="true" exported="1" live="2">"#,
                 r#"<unjudged test="1" entry="1"/>"#,
                 r#"<symbol name="unused" qn="main.unused" kind="function" lang="go" loc="main.go:10"/>"#,
+                &unsearched_names(1),
                 LIMIT_CUT,
                 "</unused>",
             ]),
@@ -9349,6 +9351,7 @@ fn find_unused_marks_what_a_language_exports_and_counts_it_past_the_limit() {
                 ),
                 r#"<symbol name="hidden" kind="function" lang="quirrel" loc="ui/hud.nut:1"/>"#,
                 r#"<symbol name="hud" kind="function" lang="quirrel" loc="ui/hud.nut:3" exported="true"/>"#,
+                &unsearched_names(5),
                 "</unused>",
             ]),
             lines(&[
@@ -9357,6 +9360,7 @@ fn find_unused_marks_what_a_language_exports_and_counts_it_past_the_limit() {
                     r#"<symbol name="Exported" qn="pkg.Exported" kind="function" lang="go" loc="pkg/pkg.go:3" "#,
                     r#"exported="true"/>"#,
                 ),
+                &unsearched_names(1),
                 LIMIT_CUT,
                 "</unused>",
             ]),
@@ -9371,10 +9375,134 @@ fn find_unused_marks_what_a_language_exports_and_counts_it_past_the_limit() {
                     r#"<symbol name="Tail" qn="pkg.Tail" kind="function" lang="go" loc="pkg/pkg.go:7" "#,
                     r#"exported="true"/>"#,
                 ),
+                &unsearched_names(3),
                 "</unused>",
             ]),
         ]
     );
+}
+
+#[test]
+fn find_unused_marks_a_name_that_stands_outside_its_definition_or_that_a_macro_builds() {
+    let tree = tree(&[
+        (
+            "a.py",
+            "def busy():\n    # busy\n    return \"busy\"\n\n\ndef alone():\n    return \"alone\"\n\n\n\
+             def cmd_start():\n    return globals()[\"cmd_\" + WORD(start)]\n",
+        ),
+        (
+            "c.c",
+            "#define SHOW(name) name##_show\nstatic int speed_show(void) { return 1; }\n\
+             static int rtc_speed_store(void) { return 2; }\nstatic int depth_show(void) { return 3; }\n\
+             int main(void) { return SHOW(speed)() + half(depth); }\n",
+        ),
+        (
+            "notes.md",
+            "It is busy, and neither standalone nor one of the alones.\n",
+        ),
+    ]);
+    let grep_index = tempfile::tempdir().expect("a directory for the index");
+    let mut client = Client::grep_indexed_in(grep_index.path());
+    client.index(tree.path());
+
+    assert_eq!(
+        client.answer("find_unused", &json!({})),
+        lines(&[
+            r#"<unused total="6" exported="3" live="0">"#,
+            r#"<unjudged entry="1"/>"#,
+            concat!(
+                r#"<symbol name="busy" qn="a.busy" kind="function" lang="python" loc="a.py:1-3" "#,
+                r#"exported="true" name_used_elsewhere="true"/>"#,
+            ),
+            concat!(
+                r#"<symbol name="alone" qn="a.alone" kind="function" lang="python" loc="a.py:6-7" "#,
+                r#"exported="true"/>"#,
+            ),
+            concat!(
+                r#"<symbol name="cmd_start" qn="a.cmd_start" kind="function" lang="python" loc="a.py:10-11" "#,
+                r#"exported="true"/>"#,
+            ),
+            r#"<symbol name="speed_show" kind="function" lang="cpp" loc="c.c:2" name_used_elsewhere="true"/>"#,
+            r#"<symbol name="rtc_speed_store" kind="function" lang="cpp" loc="c.c:3" name_used_elsewhere="true"/>"#,
+            r#"<symbol name="depth_show" kind="function" lang="cpp" loc="c.c:4"/>"#,
+            "</unused>",
+        ])
+    );
+}
+
+#[test]
+fn find_unused_marks_a_name_that_holds_punctuation_only_where_the_tree_writes_it_so() {
+    let tree = tree(&[
+        (
+            "a.rb",
+            "def open?\n  true\nend\n\ndef ready?\n  true\nend\n\ndef level=(value)\n  @value = value\nend\n\n\
+             def depth=(value)\n  @value = value\nend\n\ndef stop!\n  true\nend\n\ndef ==(other)\n  true\nend\n\n\
+             def <=(other)\n  true\nend\n",
+        ),
+        ("b.kt", "fun `rate=`() {}\n"),
+        (
+            "view.erb",
+            "It is ready to stop.\n<% tank.level = tank.rate if door.open? || door == gate %>\n",
+        ),
+    ]);
+    let grep_index = tempfile::tempdir().expect("a directory for the index");
+    let mut client = Client::grep_indexed_in(grep_index.path());
+    client.index(tree.path());
+
+    assert_eq!(
+        client.answer("find_unused", &json!({})),
+        lines(&[
+            r#"<unused total="8" exported="8" live="0">"#,
+            concat!(
+                r#"<symbol name="open?" kind="function" lang="ruby" loc="a.rb:1-3" "#,
+                r#"exported="true" name_used_elsewhere="true"/>"#,
+            ),
+            r#"<symbol name="ready?" kind="function" lang="ruby" loc="a.rb:5-7" exported="true"/>"#,
+            concat!(
+                r#"<symbol name="level=" kind="function" lang="ruby" loc="a.rb:9-11" "#,
+                r#"exported="true" name_used_elsewhere="true"/>"#,
+            ),
+            r#"<symbol name="depth=" kind="function" lang="ruby" loc="a.rb:13-15" exported="true"/>"#,
+            r#"<symbol name="stop!" kind="function" lang="ruby" loc="a.rb:17-19" exported="true"/>"#,
+            concat!(
+                r#"<symbol name="==" kind="function" lang="ruby" loc="a.rb:21-23" "#,
+                r#"exported="true" name_used_elsewhere="true"/>"#,
+            ),
+            r#"<symbol name="<=" kind="function" lang="ruby" loc="a.rb:25-27" exported="true"/>"#,
+            r#"<symbol name="rate=" kind="function" lang="jvm" loc="b.kt:1" exported="true"/>"#,
+            "</unused>",
+        ])
+    );
+}
+
+#[test]
+fn find_unused_counts_the_records_whose_names_it_did_not_search_the_tree_for() {
+    let functions = (0..102).fold(String::from("package p\n"), |mut source, at| {
+        writeln!(source, "\nfunc f{at:03}() {{}}").expect("a string takes the text");
+        source
+    });
+    let tree = tree(&[
+        ("go.mod", "module example.com/p\n\ngo 1.22\n"),
+        ("notes.md", "f099 and f101\n"),
+        ("p.go", &functions),
+    ]);
+    let grep_index = tempfile::tempdir().expect("a directory for the index");
+    let mut client = Client::grep_indexed_in(grep_index.path());
+    client.index(tree.path());
+
+    let answer = client.answer("find_unused", &json!({"limit": 200}));
+
+    let marked: Vec<&str> = (answer.lines())
+        .filter(|line| line.contains(r#"name_used_elsewhere="true""#))
+        .collect();
+    assert_eq!(
+        marked,
+        [concat!(
+            r#"<symbol name="f099" qn="p.f099" kind="function" lang="go" loc="p.go:201" "#,
+            r#"name_used_elsewhere="true"/>"#,
+        )]
+    );
+    assert!(answer.contains(&unsearched_names(2)), "{answer}");
 }
 
 #[test]
@@ -9427,6 +9555,7 @@ fn find_unused_judges_go_fields_by_their_uses_and_counts_those_a_struct_tag_hand
                 r#"<symbol name="Spare" qn="main.Seed.Spare" kind="field" lang="go" loc="main.go:7" "#,
                 r#"exported="true"/>"#,
             ),
+            &unsearched_names(2),
             "</unused>",
         ])
     );
@@ -9455,6 +9584,7 @@ fn find_unused_counts_a_go_field_that_only_a_decoder_writes_as_reflected() {
                 r#"<symbol name="Parse" qn="live.Parse" kind="function" lang="go" loc="live/live.go:10-14" "#,
                 r#"exported="true"/>"#,
             ),
+            &unsearched_names(1),
             "</unused>",
         ])
     );
@@ -9492,6 +9622,7 @@ fn find_unused_lists_a_go_field_a_marshal_call_meets_only_through_a_func_type() 
             r#"<symbol name="Tag" qn="b.C.Tag" kind="field" lang="go" loc="b/c.go:4" exported="true"/>"#,
             r#"<symbol name="K" qn="b.K" kind="defined-type" lang="go" loc="b/c.go:7" exported="true"/>"#,
             r#"<symbol name="show" qn="b.show" kind="function" lang="go" loc="b/d.go:9"/>"#,
+            &unsearched_names(5),
             "</unused>",
         ])
     );
@@ -9529,6 +9660,7 @@ fn find_unused_lists_a_go_field_a_marshal_call_meets_only_through_a_channel() {
             r#"<symbol name="Tag" qn="b.C.Tag" kind="field" lang="go" loc="b/c.go:4" exported="true"/>"#,
             r#"<symbol name="Keep" qn="b.Keep" kind="variable" lang="go" loc="b/c.go:7" exported="true"/>"#,
             r#"<symbol name="show" qn="b.show" kind="function" lang="go" loc="b/d.go:9"/>"#,
+            &unsearched_names(5),
             "</unused>",
         ])
     );
@@ -9554,6 +9686,7 @@ fn a_go_range_over_a_channel_reads_its_value_as_the_element() {
             r#"<unused total="1" live="2">"#,
             r#"<unjudged reflected="1"/>"#,
             r#"<symbol name="run" qn="b.run" kind="function" lang="go" loc="b/a.go:11-16"/>"#,
+            &unsearched_names(1),
             "</unused>",
         ])
     );
@@ -9579,6 +9712,7 @@ fn find_unused_counts_the_exports_a_go_plugin_s_host_looks_up_by_name_as_reflect
             r#"<unused total="1" live="0">"#,
             r#"<unjudged reflected="2"/>"#,
             r#"<symbol name="spare" qn="main.spare" kind="function" lang="go" loc="lib/adder/adder.go:9"/>"#,
+            &unsearched_names(1),
             "</unused>",
         ])
     );

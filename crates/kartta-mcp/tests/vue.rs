@@ -13,7 +13,7 @@ mod common;
 
 use serde_json::json;
 
-use common::{Client, tree};
+use common::{Client, tree, unsearched_names};
 
 const COMP_VUE: &str = concat!(
     "<script lang=\"ts\">\n",
@@ -78,6 +78,7 @@ fn a_function_the_template_alone_uses_is_used_at_file_scope_and_not_listed_unuse
             r#"<unused total="1" live="1">"#,
             r#"<unjudged unobservable="1"/>"#,
             r#"<symbol name="unusedHelper" kind="function" lang="jsts" loc="Counter.vue:10"/>"#,
+            &unsearched_names(1),
             "</unused>",
         ]
         .join("\n")

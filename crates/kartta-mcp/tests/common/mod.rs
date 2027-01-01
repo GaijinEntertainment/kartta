@@ -52,6 +52,14 @@ pub(crate) const COMPACT_UNFOLLOWED: &str = "\nthe index does not follow the tre
                                              read the tree is missing here - call index_stats with root and refresh: \
                                              true";
 
+/// The line of a `find_unused` answer that counts the `count` records whose names it did not search the tree for.
+pub(crate) fn unsearched_names(count: usize) -> String {
+    format!(
+        "<note>the tree was not searched for {count} names, those of the last records without name_used_elsewhere= - \
+         grep them: a call looks for 100, and for none without a content index</note>"
+    )
+}
+
 /// What one tool call answered: the text an agent reads, up to the line that says that the index does not follow its
 /// tree, and whether it is a tool error.
 #[derive(Debug)]

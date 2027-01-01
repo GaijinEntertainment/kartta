@@ -52,7 +52,7 @@ const GREP_MATCHES: usize = 100;
 pub(crate) const GREP_LINE_BYTES: usize = 1024;
 
 /// The largest file `grep` reads.
-const GREP_FILE_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const GREP_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// The most files one call reads to tell which languages spell the names it misses, for all those names together
 /// ([ADR 4.104](/design-docs/adr/4.104-unrecorded-definitions.md)).
@@ -1810,14 +1810,14 @@ impl Server {
         description = "Find definitions nothing in the repository calls or uses - clean-up candidates, as in \
                        \"which functions of this crate or directory does nothing call?\". It judges functions, methods \
                        and macros by calls, and Go types, fields, variables and constants by uses. Scope it with \
-                       path_prefix, the crate's or the directory's path, and call it with no lookup before it: a \
-                       path_prefix the index does not hold answers the nearest paths it holds. Unscoped, a large tree \
-                       takes seconds. It answers a <symbol/> per \
-                       definition in path order, exported=true on one its language exports as public API, and counts \
-                       in <unjudged/> what it did not judge and why. A listing is a candidate, not a proof: calls \
-                       through function values or callbacks, callers outside the repository (services, scripts, a \
-                       runtime calling by name) and dynamic dispatch are unseen - grep the name and check how it is \
-                       registered before deleting it."
+                       path_prefix, a crate's or directory's path, and call it with no lookup before it: a \
+                       path_prefix the index does not hold answers the nearest paths it holds. It answers a \
+                       <symbol/> per definition in path order, exported=true on what its language exports, and counts \
+                       in <unjudged/> what it did not judge and why. A listing is a candidate, not a proof. \
+                       name_used_elsewhere=true says the tree spells the name outside the definition, be it in a \
+                       comment, or its C or C++ file hands a macro a part of it, as DEVICE_ATTR_RO(speed) for \
+                       speed_show: grep it before deleting. Unseen: names built from strings, and callers outside \
+                       the repository."
     )]
     async fn find_unused(
         &self,
@@ -1839,7 +1839,7 @@ impl Server {
                 path_prefix: path_prefix.as_deref(),
                 limit,
             };
-            Ok(render::unused(&ask, &judged))
+            Ok(render::unused(&ask, indexed.engine.index(), &judged))
         })
         .await
     }
