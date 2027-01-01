@@ -56,7 +56,7 @@ GROUPS = {
                                                     "on two binaries: the records only one holds"),
         "perf": ("parity.py", ["perf"], BASE, "index build time and memory of two binaries, alternating"),
         "selftest": ("perfselftest.py", [], (), "perf and compare's --timing, --drop-lines, --records and --out"),
-        "pair": ("paritypair.sh", [], BASE, "rev, answers and compare for a base and a tip over several trees"),
+        "pair": ("parity.py", ["pair"], BASE, "rev, answers and compare for a base and a tip over several trees"),
         "raw": ("rawtools.sh", [], BASE, "raw initialize and tools/list replies of two servers, with the list budget"),
         "building": ("building.py", [], BASE, "how long one index build takes until the index is ready"),
         "stats": ("indexstats.py", [], BASE, "one cached build: index_stats coverage and the cache's bytes"),
@@ -77,7 +77,7 @@ GROUPS = {
     }),
     "dump": ("graph and extraction dumps per revision and tree, and the measuring bins", {
         "one": ("dumpcache.py", [], BASE, "a cached dump of one revision or checkout on one tree; --print-bin builds a bin"),
-        "many": ("dumps.sh", [], BASE, "one dump per side and tree"),
+        "many": ("dumpmany.py", [], BASE, "one dump per side and tree"),
         "recount": ("recount.sh", [], BASE, "dumps of two sides fed to edges delta, per tree"),
         "families": ("families.py", [], BASE, "every language family SAME or DIFF between two revisions"),
         "bisect": ("familybisect.py", [], BASE, "the commit of a range at which one family's dump changes"),
