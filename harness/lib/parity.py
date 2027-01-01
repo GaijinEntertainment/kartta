@@ -4,7 +4,7 @@
 answers  run a fixed query plan derived from the tree's own answers and write one JSON line per call
 compare  diff two answers files, by tool, tracing queries one side could not ask to the answer they came from
 perf     alternate two binaries building each tree, cold or warm, the first side flipping each round: build seconds,
-         peak footprint, resident memory after the build
+         CPU seconds, peak memory, resident memory after the build
 rev      build a revision's release kartta-mcp in a detached worktree and print the binary's path
 pair     rev, answers and compare for a base and a tip over several trees
 call     index a tree and print the answers to a few calls, optionally repeated, to chase a difference by hand
@@ -43,6 +43,7 @@ from pathlib import Path
 
 import harnesscfg
 import languages
+from measure import PEAK, Measured, load_averages, uptime
 from system import locked
 
 
@@ -63,7 +64,8 @@ CONTRACTS = {"class", "struct", "interface", "trait"}
 DATA = {"field", "variable", "constant", "enum-variant"}
 
 PERF_COUNT_SECONDS = 10
-PERF_FIELDS = ("init_ms", "instr_g", "secs", "peak_mib", "rss_mib", "maxrss_mib")
+PERF_FIELDS = ("init_ms", "cpu_secs", *(["instr_g"] if sys.platform == "darwin" else []), "secs", PEAK, "rss_mb",
+               "maxrss_mb")
 
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ATTR = re.compile(r'([a-z_]+)="((?:[^"\\]|\\.)*)"')
@@ -148,10 +150,10 @@ class Server:
 
     It reads tools/list once after initialize, and call() sends each call through that Dialect."""
 
-    def __init__(self, command, env):
+    def __init__(self, command, env, popen=subprocess.Popen):
         self.stderr = tempfile.TemporaryFile()
         launched = time.monotonic()
-        self.proc = subprocess.Popen(
+        self.proc = popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr, env=env
         )
         self.next_id = 1
@@ -980,15 +982,6 @@ def compare_report(args, say):
 # --- perf -------------------------------------------------------------------------------------------------------------
 
 
-def child_of(pid):
-    for _ in range(100):
-        found = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout.split()
-        if found:
-            return int(found[0])
-        time.sleep(0.05)
-    raise RuntimeError(f"no child process under {pid}")
-
-
 class BuildTimeout(Exception):
     """A build still running at its time limit."""
 
@@ -998,14 +991,14 @@ def one_build(binary, root, cache_dir, settle, grep_index=None, threads=None, *,
     read the ready index and cancelled it first; the kill ends the read that waits on the server, the index call's own
     wait included, however the read then fails, and raises BuildTimeout, since a killed server leaves nothing to
     measure. A `limit` of 0 sets no watchdog."""
-    server = Server(["/usr/bin/time", "-l", binary], server_env(cache_dir, threads, grep_index))
-    pid = child_of(server.proc.pid)
+    server = Server([binary], server_env(cache_dir, threads, grep_index), Measured)
+    pid = server.proc.program_pid()
     started = time.monotonic()
     expired = threading.Event()
 
     def expire():
         expired.set()
-        os.kill(pid, signal.SIGKILL)
+        os.kill(pid, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
 
     watchdog = threading.Timer(limit, expire) if limit else None
     if watchdog:
@@ -1029,27 +1022,15 @@ def one_build(binary, root, cache_dir, settle, grep_index=None, threads=None, *,
     load = load_averages()
     if settle:
         time.sleep(settle)
-    rss = int(subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip())
-    err = server.close()
-    peak = re.search(r"(\d+)\s+peak memory footprint", err)
-    maxrss = re.search(r"(\d+)\s+maximum resident set size", err)
-    retired = re.search(r"(\d+)\s+instructions retired", err)
+    rss = server.proc.rss_mb()
+    server.close()
+    cost = server.proc.cost()
     return {
-        "instr_g": int(retired.group(1)) / 1e9 if retired else float("nan"),
+        "instr_g": cost.get("instructions", float("nan")) / 1e9, "cpu_secs": cost["cpu_secs"],
         "secs": secs, "init_ms": server.init_secs * 1000,
-        "peak_mib": int(peak.group(1)) / 2**20 if peak else float("nan"),
-        "rss_mib": rss / 1024, "maxrss_mib": int(maxrss.group(1)) / 2**20 if maxrss else float("nan"),
+        PEAK: cost[PEAK], "rss_mb": rss, "maxrss_mb": server.proc.maxrss_mb(),
         "index": text.splitlines()[0][:160], "load": load,
     }
-
-
-def uptime():
-    return subprocess.run(["uptime"], capture_output=True, text=True).stdout.strip()
-
-
-def load_averages():
-    """The 1, 5 and 15-minute load averages, as a build's line prints them."""
-    return "/".join(f"{average:.2f}" for average in os.getloadavg())
 
 
 def unmeasurable(root):
@@ -1148,15 +1129,15 @@ def perf_tree(args, root, warm):
                 caches[side].mkdir(parents=True)
                 run = build(side, binary, "fill")
                 print(f"{side} fill (not counted) secs={run['secs']:.2f} init_ms={run['init_ms']:.1f} "
-                      f"peak_mib={run['peak_mib']:.0f} load={run['load']}", flush=True)
+                      f"cpu_secs={run['cpu_secs']:.2f} {PEAK}={run[PEAK]:.0f} load={run['load']}", flush=True)
         for round_ in range(args.rounds):
             order = list(sides.items())
             for side, binary in order[::-1] if round_ % 2 else order:
                 run = build(side, binary, f"round {round_ + 1}")
                 results[side].append(run)
                 print(f"{side} round {round_ + 1} secs={run['secs']:.2f} init_ms={run['init_ms']:.1f} "
-                      f"peak_mib={run['peak_mib']:.0f} rss_after_build_mib={run['rss_mib']:.0f} "
-                      f"maxrss_mib={run['maxrss_mib']:.0f} load={run['load']}", flush=True)
+                      f"cpu_secs={run['cpu_secs']:.2f} {PEAK}={run[PEAK]:.0f} rss_after_build_mb={run['rss_mb']:.0f} "
+                      f"maxrss_mb={run['maxrss_mb']:.0f} load={run['load']}", flush=True)
     except BuildTimeout:
         return 1
     finally:
@@ -1171,13 +1152,13 @@ def perf_tree(args, root, warm):
         for field in PERF_FIELDS:
             values = [run[field] for run in results[side]]
             medians[(side, field)] = statistics.median(values)
-            print(f"  {field:11} min {min(values):9.2f}  max {max(values):9.2f}  median {medians[(side, field)]:9.2f}")
+            print(f"  {field:15} min {min(values):9.2f}  max {max(values):9.2f}  median {medians[(side, field)]:9.2f}")
     for field in PERF_FIELDS:
         base = medians[("a", field)]
         change = (medians[("b", field)] - base) / base * 100 if base else float("nan")
         a, b = ([run[field] for run in results[side]] for side in ("a", "b"))
         spread = "ranges overlap" if min(a) <= max(b) and min(b) <= max(a) else "ranges apart"
-        print(f"b vs a median {field:11} a {base:9.2f}  b {medians[('b', field)]:9.2f}  {change:+6.1f}%  "
+        print(f"b vs a median {field:15} a {base:9.2f}  b {medians[('b', field)]:9.2f}  {change:+6.1f}%  "
               f"(a {min(a):.2f}-{max(a):.2f}, b {min(b):.2f}-{max(b):.2f}: {spread})")
 
 

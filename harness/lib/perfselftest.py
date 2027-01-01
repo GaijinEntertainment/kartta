@@ -11,8 +11,8 @@ temporary directory: it refuses a whole volume and a home directory, prints the 
 build, a line as each build starts, the first build's time, each build's load averages and its milliseconds from launch
 to the initialize answer, first among the medians, and stops at a build past --limit, naming its side and round; it
 runs each tree in each of --modes in turn, and refuses every tree when one must not be measured.
-The build is a stand-in, so it needs no kartta server, no configuration and no /usr/bin/time; one_build's
-limit runs against a stand-in server process. Through the router, `parity <command> --help` prints that command's own
+The build is a stand-in, so it needs no kartta server and no configuration; one_build's limit and its figures run
+against a stand-in server process. Through the router, `parity <command> --help` prints that command's own
 usage, and an action that has a file of its own prints that file's docstring, both without a configuration.
 `parity replay` runs against a stand-in server too, on a clock each call
 moves: its line per call under --each, its count of the calls past --bound, its --stride, the server's PID, a stand-in
@@ -27,7 +27,6 @@ import io
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import tempfile
@@ -37,6 +36,11 @@ from pathlib import Path
 from unittest import mock
 
 ROUTER = Path(__file__).resolve().parent.parent / "harness"
+
+
+def stand_in_figures():
+    return {"instr_g": 1.0, "cpu_secs": 4.0, "secs": 3.0, "init_ms": 5.0, parity.PEAK: 10.0, "rss_mb": 9.0,
+            "maxrss_mb": 11.0, "index": "indexed", "load": "1.00/0.50/0.25"}
 
 
 def stand_in(fail_side=None):
@@ -51,8 +55,7 @@ def stand_in(fail_side=None):
         calls.append((binary, limit))
         if binary == fail_side:
             raise parity.BuildTimeout()
-        return {"instr_g": 1.0, "secs": 3.0, "init_ms": 5.0, "peak_mib": 10.0, "rss_mib": 9.0, "maxrss_mib": 11.0,
-                "index": "indexed", "load": "1.00/0.50/0.25"}
+        return stand_in_figures()
 
     one_build.last_lines = []
     return one_build, calls
@@ -154,8 +157,9 @@ class Perf(unittest.TestCase):
         self.assertEqual(len(builds), 6, out)
         for line in builds:
             self.assertIn(" secs=3.00 init_ms=5.0 ", line)
-        self.assertEqual([line.split()[4] for line in out[-6:]],
-                         ["init_ms", "instr_g", "secs", "peak_mib", "rss_mib", "maxrss_mib"])
+        instructions = ["instr_g"] if sys.platform == "darwin" else []
+        fields = ["init_ms", "cpu_secs", *instructions, "secs", parity.PEAK, "rss_mb", "maxrss_mb"]
+        self.assertEqual([line.split()[4] for line in out[-len(fields):]], fields)
 
     def test_stops_at_the_build_past_the_limit_naming_its_side_and_round(self):
         one_build, calls = stand_in(fail_side="b-bin")
@@ -236,12 +240,11 @@ class Perf(unittest.TestCase):
         self.assertEqual(out[1], f"tree {self.tree}: at least 2 entries, 1 directories unreadable")
 
     def one_build_on(self, answer, delay, limit=0.5, timer=None, partial=False, settle=0, launch_delay=0):
-        """one_build on a stand-in server that answers every tool call `answer` after `delay` seconds, run as the child
-        of a wrapper process as a server runs under /usr/bin/time, and with `partial` writes the start of its answer
-        before the delay, and with `launch_delay` its Popen waits that long before it starts the wrapper: the wrapper,
-        which ends only once the server has, the BuildTimeout one_build raised or None,
-        and its figures or None. It fails when one_build is still waiting 10 s after it started, and with no limit when
-        one_build arms a watchdog."""
+        """one_build on a stand-in server that answers every tool call `answer` after `delay` seconds, and with
+        `partial` writes the start of its answer before the delay, and with `launch_delay` its Popen waits that long
+        before it starts the server: the server, the BuildTimeout one_build raised or None, and its figures or None.
+        It fails when one_build is still waiting 10 s after it started, and with no limit when one_build arms a
+        watchdog."""
         script = self.root / "stand_in_server.py"
         script.write_text(
             "import json, os, sys, time\n"
@@ -262,33 +265,19 @@ class Perf(unittest.TestCase):
             "        time.sleep(float(os.environ.get('STAND_IN_INIT_DELAY', '0')))\n"
             "        result = {}\n"
             "    print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}), flush=True)\n")
-        wrapper = self.root / "wrapper.py"
-        wrapper.write_text(
-            "import subprocess, sys\n"
-            "child = subprocess.Popen([sys.executable] + sys.argv[2:])\n"
-            "with open(sys.argv[1], 'w') as handle:\n"
-            "    handle.write(str(child.pid))\n"
-            "sys.exit(child.wait())\n")
-        child_pid = self.root / "child.pid"
-        child_pid.unlink(missing_ok=True)
         started, raised, figures = [], [], []
-        real = parity.Server, parity.child_of, parity.signal, parity.subprocess, parity.threading
+        real = parity.Server, parity.threading
 
-        def spawn(command, env):
-            started.append(real[0]([sys.executable, str(wrapper), str(child_pid), str(script), answer, str(delay)]
-                                   + (["partial"] if partial else []),
-                                   env))
+        def spawn(command, env, popen):
+            def launch(*args, **options):
+                threading.Event().wait(launch_delay)
+                return popen(*args, **options)
+
+            started.append(real[0]([sys.executable, str(script), answer, str(delay)]
+                                   + (["partial"] if partial else []), env, launch))
             return started[-1]
 
-        def child_of(pid):
-            for _ in range(100):
-                if child_pid.exists() and child_pid.read_text():
-                    return int(child_pid.read_text())
-                threading.Event().wait(0.05)
-            raise AssertionError("the wrapper wrote no child pid")
-
         parity.Server = spawn
-        parity.child_of = child_of
         self.intervals = []
 
         def recording(interval, function):
@@ -297,14 +286,6 @@ class Perf(unittest.TestCase):
 
         parity.threading = argparse.Namespace(Event=threading.Event,
                                               Timer=timer or (recording if limit else self.no_watchdog))
-        def popen(*args, **kwargs):
-            threading.Event().wait(launch_delay)
-            return real[3].Popen(*args, **kwargs)
-
-        parity.subprocess = argparse.Namespace(Popen=popen, PIPE=real[3].PIPE,
-                                               run=lambda *_, **__: argparse.Namespace(stdout="1024"))
-        if not hasattr(signal, "SIGKILL"):
-            parity.signal = argparse.Namespace(SIGKILL=signal.SIGTERM)
 
         def build():
             try:
@@ -318,7 +299,7 @@ class Perf(unittest.TestCase):
             builder.join(10)
             self.assertFalse(builder.is_alive(), "one_build still waits on its server")
         finally:
-            parity.Server, parity.child_of, parity.signal, parity.subprocess, parity.threading = real
+            parity.Server, parity.threading = real
             for server in started:
                 with contextlib.suppress(OSError):
                     server.proc.stdin.close()
@@ -350,6 +331,10 @@ class Perf(unittest.TestCase):
         server, timeout, figures = self.one_build_on('<index status="ready"/>', 1, limit=0)
         self.assertIsNone(timeout)
         self.assertGreaterEqual(figures["secs"], 1)
+        self.assertGreater(figures["cpu_secs"], 0)
+        self.assertGreater(figures[parity.PEAK], 1)
+        self.assertGreater(figures["rss_mb"], 1)
+        self.assertGreaterEqual(figures["maxrss_mb"], figures["rss_mb"])
 
     def test_one_build_reads_the_load_as_the_build_ends_before_it_settles(self):
         events, real = [], (parity.load_averages, parity.time)
@@ -657,8 +642,7 @@ class Perf(unittest.TestCase):
 
         def one_build(binary, root, cache_dir, settle, grep_index=None, threads=None, *, limit):
             builds.append((binary, Path(root).name, cache_dir is not None))
-            return {"instr_g": 1.0, "secs": 3.0, "init_ms": 5.0, "peak_mib": 10.0, "rss_mib": 9.0, "maxrss_mib": 11.0,
-                    "index": "indexed", "load": "1.00/0.50/0.25"}
+            return stand_in_figures()
 
         real, parity.one_build = parity.one_build, one_build
         argv, sys.argv = sys.argv, ["parity.py", "perf", "a-bin", "b-bin", *argv]

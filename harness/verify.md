@@ -123,8 +123,9 @@ or tool a row needs that this machine lacks: the row is unverified there.
 
   For a landscape change: `harness parity perf <main-bin> <branch-bin> <tree> 6` on the trees above, cold and `--warm`,
   alternating; 8 rounds when a gap shows; `uptime` with each run. Past a load of about 8, one revision's wall times
-  spread by up to 50%: report the instructions retired from `/usr/bin/time -l` beside them, which hold within 0.2%. A
-  measuring bin other than the server runs side by side through `harness time ab`. The heap:
+  spread by up to 50%: report the instructions retired beside them, which hold within 0.2%, or the CPU seconds where the
+  system gives no instructions; `notes/timing.md` lists what each system gives. Compare two figures of one system only.
+  A measuring bin other than the server runs side by side through `harness time ab`. The heap:
   `harness dump one <rev|checkout> --bin dhat --print-bin` per side, run with `DHAT_OUT=<file>`, compared by
   `harness time dhat`. Extraction alone: `--bin extract-time` per side, compared by `harness time extract`. Structural
   work is measured on a large tree whose size holds still between runs, not on the data volume. Never measure time or

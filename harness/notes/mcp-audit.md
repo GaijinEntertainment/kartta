@@ -35,9 +35,9 @@
   `--save` writes each answer whole, and a private tree's answers stay local. `audit/impact-probes/kartta-files.json`
   asks whole-file `impact_of_edit` of this repository's most-called files.
 - `audit defaults <binary> <tree> <threads> [--cache DIR] [--index memory|file|mmap] [--index-dir DIR] [--grep P ...]`:
-  one build under `/usr/bin/time -l` with build seconds, RSS, each grep's ms and the cache size, and with `--index-dir`
-  the bytes the index directory holds and keeps open. A second run on the same `--cache` measures the warm restart,
-  which `parity perf` reports neither of.
+  one build with its seconds, its cost as `notes/timing.md` lists it, RSS, each grep's ms and the cache size, and with
+  `--index-dir` the bytes the index directory holds and keeps open, which take `lsof`, so not on Windows. A second run
+  on the same `--cache` measures the warm restart, which `parity perf` reports neither of.
 - `audit candidates <binary> <tree> <script.json> label:VAR=V,limit=N ...` runs one server per candidate switched by an
   environment variable, and prints each answer's characters and per candidate the answers under 50,000 characters.
 - `audit ctxsizes` (grep bytes per `context_lines`, or the compact set's `context`), `audit cutlines` (what each fixed

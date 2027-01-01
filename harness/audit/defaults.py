@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
-"""One kartta-mcp build under /usr/bin/time -l with a chosen content cache and content index, then timed grep calls.
+"""One measured kartta-mcp build with a chosen content cache and content index, then timed grep calls.
 
 usage: harness audit defaults <binary> <tree> <threads> [--cache DIR] [--index memory|file|mmap] [--index-dir DIR]
                    [--grep PATTERN ...] [--grep-limit N] [--settle S]
 
-Prints one `build` line (secs, peak footprint, RSS after the build, max RSS, instructions retired), one `grep` line per
-pattern (ms, the answer's first line), and the bytes the cache and index directories hold after the build, by
-`du -sk` and by the sum of file sizes. The server's environment drops every KARTTA_ variable, then sets
-KARTTA_WATCH=off, KARTTA_UPDATE_CHECK=off, KARTTA_THREADS and the options given; without --cache the binary keeps
-its own cache default (no KARTTA_CACHE_DIR set at all). An index or a grep call that fails stops it.
+Prints one `build` line (secs, RSS after the build), one `grep` line per pattern (ms, the answer's first line), the
+bytes the cache and index directories hold after the build, by `du -sk` and by the sum of file sizes, and the whole
+process's CPU seconds, peak memory, max RSS and, on macOS, instructions retired. Memory is in MB of 10^6 bytes.
+The server's environment drops every KARTTA_ variable, then sets KARTTA_WATCH=off, KARTTA_UPDATE_CHECK=off,
+KARTTA_THREADS and the options given; without --cache the binary keeps its own cache default (no KARTTA_CACHE_DIR set at
+all). An index or a grep call that fails stops it.
 """
 import argparse
 import os
-import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 import parity  # noqa: E402
+from measure import PEAK, Measured, uptime
 
 
 def sizes(directory):
@@ -74,9 +75,8 @@ def main():
         Path(args.index_dir).mkdir(parents=True, exist_ok=True)
         env["KARTTA_GREP_INDEX_DIR"] = args.index_dir
 
-    print(f"uptime {parity.uptime()}", flush=True)
-    server = parity.Server(["/usr/bin/time", "-l", args.binary], env)
-    pid = parity.child_of(server.proc.pid)
+    print(f"uptime {uptime()}", flush=True)
+    server = parity.Server([args.binary], env, Measured)
     started = time.monotonic()
     text, error = parity.wait_built(server.call, *server.call("index_repo", {"root": str(Path(args.tree).resolve())}))
     secs = time.monotonic() - started
@@ -84,10 +84,9 @@ def main():
         server.close()
         sys.exit(f"the index failed: {text.splitlines()[0][:300] if text else ''}")
     time.sleep(args.settle)
-    rss = int(subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip())
     print(f"index {text.splitlines()[0][:300]}", flush=True)
-    print(f"build secs={secs:.2f} rss_after_build_mib={rss / 1024:.0f}", flush=True)
-    print(f"open_files {open_files(pid, args.index_dir)}", flush=True)
+    print(f"build secs={secs:.2f} rss_after_build_mb={server.proc.rss_mb():.0f}", flush=True)
+    print(f"open_files {open_files(server.proc.program_pid(), args.index_dir)}", flush=True)
     for pattern in args.grep:
         call = {"patterns": [pattern]}
         if args.grep_limit:
@@ -102,14 +101,14 @@ def main():
             sys.exit(f"grep {pattern!r} failed")
     print(f"cache {sizes(args.cache)}", flush=True)
     print(f"index_dir {sizes(args.index_dir)}", flush=True)
-    err = server.close()
-    for name, pattern in (("peak_mib", r"(\d+)\s+peak memory footprint"),
-                          ("maxrss_mib", r"(\d+)\s+maximum resident set size")):
-        found = re.search(pattern, err)
-        print(f"{name}={int(found.group(1)) / 2**20:.0f}" if found else f"{name}=nan")
-    found = re.search(r"(\d+)\s+instructions retired", err)
-    print(f"instr_g={int(found.group(1)) / 1e9:.1f}" if found else "instr_g=nan")
-    print(f"uptime {parity.uptime()}")
+    server.close()
+    cost = server.proc.cost()
+    print(f"cpu_secs={cost['cpu_secs']:.2f}")
+    print(f"{PEAK}={cost[PEAK]:.0f}")
+    print(f"maxrss_mb={server.proc.maxrss_mb():.0f}")
+    if "instructions" in cost:
+        print(f"instr_g={cost['instructions'] / 1e9:.1f}")
+    print(f"uptime {uptime()}")
 
 
 if __name__ == "__main__":
