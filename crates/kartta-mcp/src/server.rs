@@ -1700,7 +1700,6 @@ impl Server {
                 built: indexed.languages.as_deref(),
             };
             let listed = SiteFilter {
-                one_access: p.access.is_some(),
                 under: sites_under.as_deref(),
             };
             Ok(render::references(&ask, listed, &found, &miss))

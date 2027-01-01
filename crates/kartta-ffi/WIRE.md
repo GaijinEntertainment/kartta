@@ -976,7 +976,8 @@ A symbol a name also selects that a references answer passed over.
 - `passed_over` (integer, always): The other symbols the name selects.
 - `sites` (array of [`Reference`](#reference), always): The sites.
 - `total` (integer, always): The sites that pass the confidence floor and the access kept, before the limit.
-- `below_confidence` (integer, always): The sites under the confidence floor, and the files of `file_scope` under it.
+- `below_confidence` (integer, always): The sites of the access kept under the confidence floor, and the files of
+  `file_scope` under it.
 - `counts` ([`SiteCounts`](#sitecounts), always): The sites that pass the confidence floor, by kind, whatever access is
   kept.
 - `ambiguous` (integer, always): The calls of the symbol's name that a walk over its callers counts as `ambiguous`, and
