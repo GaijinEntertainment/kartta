@@ -38,6 +38,38 @@ struct Timer {
     files: AtomicUsize,
 }
 
+/// In steps of the system's clock tick, 15.6 ms by default.
+#[cfg(windows)]
+fn thread_cpu_us() -> i64 {
+    use std::ffi::c_void;
+
+    unsafe extern "system" {
+        safe fn GetCurrentThread() -> *mut c_void;
+        fn GetThreadTimes(
+            thread: *mut c_void,
+            created: *mut i64,
+            exited: *mut i64,
+            kernel: *mut i64,
+            user: *mut i64,
+        ) -> i32;
+    }
+
+    let (mut created, mut exited, mut kernel, mut user) = (0, 0, 0, 0);
+    // SAFETY: each out-pointer is valid for the call, and an `i64` holds the two words of a `FILETIME`.
+    let read = unsafe {
+        GetThreadTimes(
+            GetCurrentThread(),
+            &raw mut created,
+            &raw mut exited,
+            &raw mut kernel,
+            &raw mut user,
+        )
+    };
+    assert!(read != 0, "GetThreadTimes: {}", std::io::Error::last_os_error());
+    (kernel + user) / 10
+}
+
+#[cfg(not(windows))]
 fn thread_cpu_us() -> i64 {
     let mut now = libc::timespec {
         tv_sec: 0,

@@ -297,6 +297,9 @@ jobs:
       - name: proof mutate tells a pinned change from one that survives, does not build, does not apply or hangs, and
           puts each file back, after an interrupt too
         run: harness/harness proof mutate-selftest
+      - name: probe build points a manifest into the checkout, builds on the checkout's lock a probe that commits none,
+          and stops on a lock that no longer matches
+        run: harness/harness probe selftest
 
   # The groups of the harness that harness/README.md names for Windows, whose locks, process trees and program starts
   # differ.
@@ -318,6 +321,7 @@ jobs:
       - run: rustup toolchain install
       - run: harness/harness gates selftest
       - run: harness/harness proof mutate-selftest
+      - run: harness/harness probe selftest
 
   # The Go binding, linked against the static library the same checkout builds. Its cgo build compiles the
   # hand-written kartta.h and links what Go names, and the round trip exercises the ABI's ownership rules under the race

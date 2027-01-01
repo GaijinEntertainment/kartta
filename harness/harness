@@ -224,6 +224,7 @@ GROUPS = {
     "probe": ("example probes: scratch crates and censuses that show how to check a delta", {
         "list": ("catalogue.py", ["list"], (), "each probe, how it builds and how it runs"),
         "build": ("catalogue.py", ["build"], BASE, "build one probe crate into the cache"),
+        "selftest": ("catalogueselftest.py", [], (), "what build writes into a manifest and how it holds to a lock"),
     }),
 }
 
