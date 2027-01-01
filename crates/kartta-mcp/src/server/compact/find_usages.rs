@@ -74,10 +74,14 @@
 //!   then ends, outside the budget, with the line `read_definitions` ends a miss with for each graph whose language
 //!   leaves kinds of definition out and of whose files one spells the name
 //!   ([ADR 4.104](/design-docs/adr/4.104-unrecorded-definitions.md)).
-//! - **The budget.** About 20,000 bytes. An answer that fits is written whole; past it each section takes a share of
-//!   the budget by its estimated size, 600 bytes at least, passes what it leaves to the next, ends at a file, and names
-//!   the files it left out with their counts; a section keeps its first file and its first unbound site whatever its
-//!   share.
+//! - **The budget.** 20,000 bytes, the line that names the repository among them. An answer that fits is written whole;
+//!   past it each section takes a share of the budget by its estimated size, 600 bytes at least, and passes what it
+//!   leaves to the next. A section shows each file whose lines fit what is left, in the order of its files, and names
+//!   the others with their counts; the first file alone is cut at a line, and a list that read 100 files that did not
+//!   fit reads no more. The names end at 1,000 bytes, the rest counted. A section keeps its first file and its first
+//!   unbound site whatever its share, and leaves the bytes those take to the lists after one that is cut. Where the
+//!   sections of several subjects pass the budget at their least, they share the 1,000 bytes of names, and a call of 8
+//!   names with up to 24 sections can still pass it: 36,514 bytes was the most over 1,202 such calls.
 
 mod render;
 
