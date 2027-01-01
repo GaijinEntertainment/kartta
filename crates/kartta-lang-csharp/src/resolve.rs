@@ -1,3 +1,5 @@
+use std::iter::successors;
+
 use kartta_lang::path::{base, child, dir, has_extension};
 use kartta_lang::{
     Extraction, ImportBinding, ImportRef, IncludeRef, RawExtraction, Repository, Resolver,
@@ -16,6 +18,9 @@ impl Resolver for Namespaces {
     // constraint: a using directive that names a namespace includes the files of the directories that hold it; one
     // that names a type, static or aliased, includes the file of the type's name there; a directive that reaches no
     // file of the repository is kept as written
+    // constraint: the name of a directive is looked up in each namespace around the directive, the innermost first and
+    // the global one last, C# standard `basic-concepts.md`:1007, and one after `global::` in the global one alone,
+    // `namespaces.md` 14.9.1
     fn resolve(&self, raw: RawExtraction, path: &str, repository: &dyn Repository) -> Extraction {
         let namespace = raw.package.clone();
         let (mut extraction, directives) = raw.into_extraction(path);
@@ -31,6 +36,7 @@ impl Resolver for Namespaces {
 
         let lookup = Lookup {
             path,
+            directory,
             root: namespace
                 .as_deref()
                 .and_then(|namespace| namespace_root(directory, namespace)),
@@ -38,28 +44,41 @@ impl Resolver for Namespaces {
         };
         let mut included: Vec<String> = Vec::new();
         for directive in directives {
+            let holder = directive.names.first().map_or("", String::as_str);
+            let (around, name) = (directive.spec.strip_prefix("global::"))
+                .map_or((holder, directive.spec.as_str()), |name| ("", name));
             let files = match directive.form {
                 // constraint: a using directive of a namespace puts the namespace's types in the file's scope, C#
                 // standard `namespaces.md` 14.6.3, as a dot import puts a directory's names in it
                 NAMESPACE_USING => {
-                    let dirs = lookup.namespace_dirs(&directive.spec);
-                    let holder = directive.names.first().map_or("", String::as_str);
-                    extraction
-                        .bindings
-                        .extend(dirs.iter().map(|dir| import(".", dir, holder)));
+                    let dirs = (outward(around, '.'))
+                        .map(|namespace| lookup.namespace_dirs(&within(namespace, name)))
+                        .find(|dirs| !dirs.is_empty())
+                        .unwrap_or_default();
+                    let others = dirs.iter().filter(|dir| *dir != directory);
+                    (extraction.bindings).extend(others.map(|dir| import(".", dir, holder)));
                     lookup.files_of(&dirs)
                 }
-                ALIAS_USING => lookup.type_file(&directive.spec).map_or_else(
-                    || lookup.files_of(&lookup.namespace_dirs(&directive.spec)),
-                    |file| vec![file],
-                ),
+                ALIAS_USING => (outward(around, '.'))
+                    .map(|namespace| {
+                        lookup.type_file(namespace, name).map_or_else(
+                            || lookup.files_of(&lookup.namespace_dirs(&within(namespace, name))),
+                            |file| vec![file],
+                        )
+                    })
+                    .find(|files| !files.is_empty())
+                    .unwrap_or_default(),
                 _ => {
                     // constraint: a static using directive imports the types nested in its type and no other of the
                     // file's, C# standard `namespaces.md` 14.6.4, so its binding names that type; one of the
                     // compilation unit stores none, which the graph reads as standing there
-                    let held = directive.names.first_chunk();
-                    (extraction.bindings).extend(held.map(|[holder, ty]| import("_", ty, holder)));
-                    lookup.type_file(&directive.spec).into_iter().collect()
+                    let (namespace, file) = (outward(around, '.'))
+                        .find_map(|namespace| Some((namespace, lookup.type_file(namespace, name)?)))
+                        .unzip();
+                    let imported = (directive.names.get(1))
+                        .map(|ty| within(namespace.unwrap_or_default(), ty));
+                    (extraction.bindings).extend(imported.iter().map(|ty| import("_", ty, holder)));
+                    file.into_iter().collect()
                 }
             };
             if files.is_empty() {
@@ -81,6 +100,8 @@ impl Resolver for Namespaces {
 
 struct Lookup<'r> {
     path: &'r str,
+    /// The directory of the importing file, empty for the root.
+    directory: &'r str,
     /// The directory the importing file's namespace starts under, where its directories spell its namespace.
     root: Option<&'r str>,
     repository: &'r dyn Repository,
@@ -152,21 +173,44 @@ impl Lookup<'_> {
             .collect()
     }
 
-    // constraint: a type is most often declared in a file of its name, and a nested type in its outer type's file
-    /// The file of the type `qualified` names: the file of its name in a directory of its namespace, else that of the
-    /// type around it.
-    fn type_file(&self, qualified: &str) -> Option<String> {
-        let qualified = qualified
-            .split_once('<')
-            .map_or(qualified, |(name, _)| name);
+    // constraint: a type is most often declared in a file of its name, and a nested type in its outer type's file; no
+    // directory spells the global namespace, whose types most often stand at the root of the project around the
+    // importing file
+    /// The file of the type that `written` names in `namespace`: the file of its name in a directory of its namespace,
+    /// or above the importing file for the global one, else that of the type around it.
+    fn type_file(&self, namespace: &str, written: &str) -> Option<String> {
+        let written = written.split_once('<').map_or(written, |(name, _)| name);
+        let qualified = within(namespace, written);
         let segments: Vec<&str> = qualified.split('.').collect();
-        (1..segments.len()).rev().find_map(|end| {
+        let outermost = segments.len() - written.split('.').count();
+        (outermost..segments.len()).rev().find_map(|end| {
             let name = format!("{}.cs", segments[end]);
-            self.namespace_dirs(&segments[..end].join("."))
-                .iter()
-                .map(|directory| child(directory, &name))
-                .find(|file| self.repository.contains(file))
+            let held = |directory: &str| {
+                Some(child(directory, &name)).filter(|file| self.repository.contains(file))
+            };
+            if end == 0 {
+                return outward(self.directory, '/').find_map(held);
+            }
+            let dirs = self.namespace_dirs(&segments[..end].join("."));
+            dirs.iter().find_map(|directory| held(directory))
         })
+    }
+}
+
+/// `inner` and each name around it that its `separator` ends, the innermost first and the empty one last, which is the
+/// global namespace or the root.
+fn outward(inner: &str, separator: char) -> impl Iterator<Item = &str> {
+    successors(Some(inner), move |inner| {
+        (!inner.is_empty()).then(|| inner.rsplit_once(separator).map_or("", |(outer, _)| outer))
+    })
+}
+
+/// The qualified name of what `name` names in `namespace`, which is empty for the global one.
+fn within(namespace: &str, name: &str) -> String {
+    if namespace.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{namespace}.{name}")
     }
 }
 

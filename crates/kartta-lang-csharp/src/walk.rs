@@ -21,13 +21,14 @@ mod body;
 pub(crate) mod names;
 mod passed;
 
-/// `using a.b;`, its specifier the namespace's name and its one name the namespace whose declaration holds it, where
-/// one does.
+/// `using a.b;`, its specifier the namespace's name as written and its one name the namespace whose declaration holds
+/// it, where one does.
 pub(crate) const NAMESPACE_USING: u32 = 0;
 /// `using static a.b.C;`, its specifier the type's name as written and its names, where the declaration of a namespace
-/// holds it, that namespace and the type's qualified name.
+/// holds it, that namespace and the type's name with the count of its type arguments.
 pub(crate) const STATIC_USING: u32 = 1;
-/// `using X = a.b.C;`, its specifier the name it aliases and its one name the alias.
+/// `using X = a.b.C;`, its specifier the name it aliases as written and its one name the namespace whose declaration
+/// holds it, where one does.
 pub(crate) const ALIAS_USING: u32 = 2;
 
 pub(crate) const BANNER: Banner = Banner::new().with_lines(&["//"]).with_block("/*", "*/");
@@ -313,26 +314,26 @@ impl<'s, 't> Walk<'s, 't> {
         };
         let mut spec = name_text(target, self.source);
         spec.retain(|c| !c.is_whitespace());
-        let (form, names) = if let Some(alias) = alias {
+        let mut names: Vec<String> = (self.namespaces.last())
+            .map(|(_, holder)| holder.clone())
+            .into_iter()
+            .collect();
+        let form = if let Some(alias) = alias {
             let alias = name_text(alias, self.source);
             let written = Alias {
-                target: spec.clone(),
+                target: spec.strip_prefix("global::").unwrap_or(&spec).to_owned(),
                 class: self.value_type(target).unwrap_or_else(|| spec.clone()),
                 ty: arguments::whole(target, self.source, &self.names, &|_| false),
             };
-            self.names.alias(alias.clone(), written);
-            (ALIAS_USING, vec![alias])
+            self.names.alias(alias, written);
+            ALIAS_USING
+        } else if child_nodes(node).any(|part| part.kind() == "static") {
+            if !names.is_empty() {
+                names.extend(self.type_written(target));
+            }
+            STATIC_USING
         } else {
-            let is_static = child_nodes(node).any(|part| part.kind() == "static");
-            let form = if is_static {
-                STATIC_USING
-            } else {
-                NAMESPACE_USING
-            };
-            let holder = self.namespaces.last().map(|(_, holder)| holder.clone());
-            let imported = holder.as_ref().filter(|_| is_static);
-            let imported = imported.and_then(|_| self.type_written(target));
-            (form, holder.into_iter().chain(imported).collect())
+            NAMESPACE_USING
         };
         let mut directive = RawDirective::new(form, spec, line(node.start_position().row));
         directive.names = names;

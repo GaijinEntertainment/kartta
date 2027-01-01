@@ -2743,6 +2743,104 @@ fn a_bare_read_binds_the_field_of_its_own_class_and_not_of_an_imported_class_of_
 }
 
 #[test]
+fn a_using_of_the_file_s_own_directory_keeps_the_types_beside_the_file_in_scope() {
+    let answer = answers(
+        &[
+            ("Fx.csproj", "<Project />\n"),
+            (
+                "App/Item.cs",
+                "namespace Fx.App { public class Item { } }\n",
+            ),
+            (
+                "App/Use.cs",
+                concat!(
+                    "using Fx.App;\n\nnamespace Fx.App\n{\n",
+                    "    public class Use { public void Run(Item item) { } }\n}\n",
+                ),
+            ),
+        ],
+        &[("find_references", json!({"name": "Fx.App.Item"}))],
+    );
+
+    assert!(answer[0].contains("Fx.App.Use.Run"), "{answer:?}");
+}
+
+#[test]
+fn a_using_written_relative_to_its_namespace_or_with_global_brings_the_types_it_names_in_scope() {
+    let item = |namespace: &str| {
+        format!(
+            "namespace {namespace} {{ public class Item {{ public int Count; public void Run() {{ }} }} }}\n"
+        )
+    };
+    let (model, other) = (item("Fx.Model"), item("Fx.Other"));
+    let uses = |directive: &str| {
+        let using = format!(
+            "{directive}\n    public class Use\n    {{\n        \
+             public int Read(Item item) {{ return item.Count; }}\n        \
+             public object Make() {{ return new Item(); }}\n    }}\n}}\n"
+        );
+        let answers = answers(
+            &[
+                ("Fx.csproj", "<Project />\n"),
+                ("Model/Item.cs", &model),
+                ("Other/Item.cs", &other),
+                ("App/Use.cs", &using),
+            ],
+            &[
+                ("find_references", json!({"name": "Fx.Model.Item.Count"})),
+                ("find_callers", json!({"name": "Fx.Model.Item"})),
+                ("find_references", json!({"name": "Fx.Other.Item.Count"})),
+                ("find_callers", json!({"name": "Fx.Other.Item"})),
+            ],
+        );
+        let names = ["Fx.App.Use.Read", "Fx.App.Use.Make"];
+        let reader = |answer: &String| names.iter().any(|name| answer.contains(name));
+        answers.iter().map(reader).collect::<Vec<bool>>()
+    };
+
+    for directive in [
+        "namespace Fx.App\n{\n    using Model;\n",
+        "using global::Fx.Model;\n\nnamespace Fx.App\n{",
+    ] {
+        assert_eq!(uses(directive), [true, true, false, false], "{directive}");
+    }
+}
+
+#[test]
+fn a_type_nested_in_one_a_static_using_names_relative_to_its_namespace_is_read() {
+    let nested = |outer: &str| {
+        format!("public static class {outer} {{ public class Slot {{ public int Count; }} }}\n")
+    };
+    let tools = format!("namespace Fx.Model {{ {} }}\n", nested("Tools"));
+    let globals = nested("Globals");
+    let read = |class: &str| {
+        format!("public class {class} {{ public int Read(Slot slot) {{ return slot.Count; }} }}")
+    };
+    let inside = format!(
+        "namespace Fx.App\n{{\n    using static Model.Tools;\n\n    {}\n}}\n",
+        read("Static")
+    );
+    let outside = format!(
+        "using static Globals;\n\nnamespace Fx.App\n{{\n    {}\n}}\n",
+        read("Global")
+    );
+    let answers = answers(
+        &[
+            ("Fx.csproj", "<Project />\n"),
+            ("Model/Tools.cs", &tools),
+            ("Globals.cs", &globals),
+            ("App/Static.cs", &inside),
+            ("App/Global.cs", &outside),
+        ],
+        &["Fx.Model.Tools.Slot.Count", "Globals.Slot.Count"]
+            .map(|name| ("find_references", json!({ "name": name }))),
+    );
+
+    assert!(answers[0].contains("Fx.App.Static.Read"), "{answers:?}");
+    assert!(answers[1].contains("Fx.App.Global.Read"), "{answers:?}");
+}
+
+#[test]
 fn a_property_whose_accessor_has_a_body_and_no_caller_says_no_read_or_write_binds_it() {
     let answers = answers(
         &[(
