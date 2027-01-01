@@ -98,7 +98,7 @@ pub struct EngineOutcome {
 
 /// What one [`Engine::refresh`] or [`Engine::refresh_paths`] did: what the index's refresh walked and found, and what
 /// the graphs took in, dropped and resolved again.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct EngineRefresh {
     /// What the index's refresh reports: the parts it walked, the regular files it added and removed, and the ids it
     /// retired.
@@ -113,6 +113,8 @@ pub struct EngineRefresh {
     /// The files the graphs held and hold no more: gone, hidden by the ignore rules, no longer read as text, or not
     /// read again where a change reached them.
     pub dropped: usize,
+    /// Whether the refresh wrote to the [content cache](BuildOptions::content_cache), so the cache works.
+    pub cache_written: bool,
     /// The [families](Language::family) whose resolver read another configuration than it read before, a `go.mod` or
     /// a `tsconfig.json`, and does not [resolve as](kartta_lang::Resolver::resolves_as) it resolved before, so that
     /// every file of theirs was resolved again, in the order of [`Engine::graphs`].
@@ -192,36 +194,44 @@ impl EngineRefresh {
     }
 }
 
+/// The [label](BuildError::label) of [`BuildError::Cache`].
+const CACHE: &str = "cache";
+
 /// Takes `failed`, a refresh's failures, into `stored`, so `stored` lists what the tree fails now, each once.
 ///
-/// `walked` is the [`RefreshOutcome::walked`] of the refresh's [`EngineRefresh::index`], the root-relative paths of the
-/// parts it walked again, and `failed` is what the caller keeps of its [`EngineRefresh::errors`]; `stored` holds those
-/// kept from the build and the refreshes before it. `at` answers a failure's root-relative path, when it names one in
-/// the tree, and its message.
+/// `failed` is what the caller keeps of the [`EngineRefresh::errors`] of `refresh`; `stored` holds those kept from the
+/// build and the refreshes before it. `at` answers a failure's [label](BuildError::label), its root-relative path, when
+/// it names one in the tree, and its message.
 ///
 /// A stored failure under a part walked again, or at a path the refresh failed at, gives way to the refresh's. A
-/// failure that names no path in the tree, such as an unwritable cache, stays until a refresh of the whole tree, or
-/// until the refresh fails with the same message.
+/// failure of the content cache, wherever the cache is, stays until a refresh [writes to
+/// it](EngineRefresh::cache_written), fails at it again, or walks the whole tree: a refresh of some parts that writes
+/// nothing to the cache does not show that it works. Any other failure that names no path in the tree
+/// stays until a refresh of the whole tree, or until the refresh fails with the same message.
 pub fn replace_failures<T>(
     stored: &mut Vec<T>,
-    walked: &[String],
+    refresh: &EngineRefresh,
     failed: Vec<T>,
-    at: impl Fn(&T) -> (Option<Cow<'_, str>>, &str),
+    at: impl Fn(&T) -> (&'static str, Option<Cow<'_, str>>, &str),
 ) {
-    let walked: HashSet<&str, FixedState> = walked.iter().map(String::as_str).collect();
+    let walked: HashSet<&str, FixedState> =
+        refresh.index.walked.iter().map(String::as_str).collect();
+    let mut cache_settled = refresh.cache_written || walked.contains("");
     let mut failed_paths: HashSet<Cow<'_, str>, FixedState> = HashSet::default();
     let mut failed_pathless: HashSet<&str, FixedState> = HashSet::default();
     for failure in &failed {
         match at(failure) {
-            (Some(path), _) => failed_paths.insert(path),
-            (None, message) => failed_pathless.insert(message),
-        };
+            (CACHE, ..) => cache_settled = true,
+            (_, Some(path), _) => _ = failed_paths.insert(path),
+            (_, None, message) => _ = failed_pathless.insert(message),
+        }
     }
     stored.retain(|failure| match at(failure) {
-        (Some(path), _) => {
+        (CACHE, ..) => !cache_settled,
+        (_, Some(path), _) => {
             !failed_paths.contains(&*path) && !ancestors(&path).any(|part| walked.contains(part))
         }
-        (None, message) => !walked.contains("") && !failed_pathless.contains(message),
+        (_, None, message) => !walked.contains("") && !failed_pathless.contains(message),
     });
     stored.extend(failed);
 }
@@ -548,9 +558,10 @@ impl Engine {
             return Err(BuildError::RefreshWithoutStamps);
         };
         let extracting = Extracting::new(&self.languages, self.reader.as_deref());
+        let written_before = written_to_cache(&self.index);
         let (outcome, walked) = walk(&mut self.index, &extracting)?;
         let (extracted, counts) = extracting.into_extracted();
-        let refresh = following.refresh(
+        let mut refresh = following.refresh(
             Refreshing {
                 index: &self.index,
                 languages: &self.languages,
@@ -564,6 +575,7 @@ impl Engine {
                 counts,
             },
         );
+        refresh.cache_written = written_to_cache(&self.index) > written_before;
         if let Some(reader) = &self.reader {
             reader.settle(self);
         }
@@ -848,6 +860,13 @@ impl Engine {
     }
 }
 
+/// How many entries the walks of `index` wrote to its content cache.
+fn written_to_cache(index: &Index) -> u64 {
+    index
+        .content_cache_stats()
+        .map_or(0, |stats| stats.counts().published)
+}
+
 pub(crate) fn families(languages: &[Box<dyn Language>]) -> (Vec<Family>, Vec<usize>) {
     let mut families: Vec<Family> = Vec::new();
     let mut family_of = Vec::with_capacity(languages.len());
@@ -886,51 +905,81 @@ const fn release_freed_memory() {}
 mod tests {
     use super::*;
 
-    type Failure = (Option<&'static str>, &'static str);
+    type Failure = (&'static str, Option<&'static str>, &'static str);
+
+    fn refreshed(walked: &[&str], cache_written: bool) -> EngineRefresh {
+        let mut refresh = EngineRefresh::default();
+        refresh.index.walked = walked.iter().map(|&part| part.to_owned()).collect();
+        refresh.cache_written = cache_written;
+        refresh
+    }
 
     fn messages_after(
         mut stored: Vec<Failure>,
-        walked: &[&str],
+        refresh: &EngineRefresh,
         failed: Vec<Failure>,
     ) -> Vec<&'static str> {
-        let walked: Vec<String> = walked.iter().map(|&part| part.to_owned()).collect();
-        replace_failures(&mut stored, &walked, failed, |&(path, message)| {
-            (path.map(Cow::Borrowed), message)
+        replace_failures(&mut stored, refresh, failed, |&(kind, path, message)| {
+            (kind, path.map(Cow::Borrowed), message)
         });
-        stored.into_iter().map(|(_, message)| message).collect()
+        stored.into_iter().map(|(.., message)| message).collect()
     }
 
     #[test]
     fn a_refresh_replaces_the_failures_under_what_it_walked_and_those_it_met_again() {
         let stored = vec![
-            (Some("src/a.rs"), "a unread"),
-            (Some("src/deep/b.rs"), "b unread"),
-            (Some("srcs/c.rs"), "c unread"),
-            (Some("lib/d.rs"), "d unread"),
-            (None, "cache unwritable"),
-            (None, "cache unmergeable"),
+            ("read", Some("src/a.rs"), "a unread"),
+            ("read", Some("src/deep/b.rs"), "b unread"),
+            ("read", Some("srcs/c.rs"), "c unread"),
+            ("read", Some("lib/d.rs"), "d unread"),
+            ("content_index", None, "index unkept"),
+            ("tracked", None, "list unread"),
         ];
         let failed = vec![
-            (Some("lib/d.rs"), "d unread again"),
-            (None, "cache unmergeable"),
+            ("read", Some("lib/d.rs"), "d unread again"),
+            ("tracked", None, "list unread"),
         ];
 
         assert_eq!(
-            messages_after(stored, &["src"], failed),
-            [
-                "c unread",
-                "cache unwritable",
-                "d unread again",
-                "cache unmergeable"
-            ]
+            messages_after(stored, &refreshed(&["src"], true), failed),
+            ["c unread", "index unkept", "d unread again", "list unread"]
         );
     }
 
     #[test]
-    fn a_refresh_of_the_tree_replaces_every_failure() {
-        let stored = vec![(Some("a.rs"), "a unread"), (None, "cache unwritable")];
-        let failed = vec![(Some("b.rs"), "b unread")];
+    fn a_failure_of_the_cache_stays_until_a_refresh_writes_to_it_or_fails_at_it_again() {
+        let stored = || {
+            vec![
+                ("cache", None, "cache unwritable"),
+                ("cache", Some("src/cache"), "cache in the tree unwritable"),
+            ]
+        };
+        let failed = vec![("cache", None, "cache full")];
+        let walked = |cache_written| refreshed(&["src"], cache_written);
 
-        assert_eq!(messages_after(stored, &[""], failed), ["b unread"]);
+        assert_eq!(
+            messages_after(stored(), &walked(false), Vec::new()),
+            ["cache unwritable", "cache in the tree unwritable"]
+        );
+        assert_eq!(
+            messages_after(stored(), &walked(false), failed),
+            ["cache full"]
+        );
+        assert_eq!(messages_after(stored(), &walked(true), Vec::new()), [""; 0]);
+    }
+
+    #[test]
+    fn a_refresh_of_the_tree_replaces_every_failure() {
+        let stored = vec![
+            ("read", Some("a.rs"), "a unread"),
+            ("cache", None, "cache unwritable"),
+            ("tracked", None, "list unread"),
+        ];
+        let failed = vec![("read", Some("b.rs"), "b unread")];
+
+        assert_eq!(
+            messages_after(stored, &refreshed(&[""], false), failed),
+            ["b unread"]
+        );
     }
 }

@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use kartta::{
     BinaryExtensions, BuildError, BuildOptions, ContentIndexStorage, Engine, EngineMemory,
-    IgnoreSources, Index, IndexMemory, Language, LanguageFiles, PrunedNames, Stats, SymbolKind,
-    TypeUses, Watch,
+    EngineRefresh, IgnoreSources, Index, IndexMemory, Language, LanguageFiles, PrunedNames, Stats,
+    SymbolKind, TypeUses, Watch,
 };
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -183,11 +183,11 @@ impl StoredErrors {
         )
     }
 
-    /// Takes in `failed`, the failures of a refresh that walked again the parts at the root-relative paths `walked`, as
-    /// [`kartta::replace_failures`] does.
-    pub(crate) fn replace(&mut self, walked: &[String], failed: Self) {
-        kartta::replace_failures(&mut self.0, walked, failed.0, |error| {
-            (error.file.as_deref().map(Cow::Borrowed), &error.message)
+    /// Takes in `failed`, the failures of `refresh`, as [`kartta::replace_failures`] does.
+    pub(crate) fn replace(&mut self, refresh: &EngineRefresh, failed: Self) {
+        kartta::replace_failures(&mut self.0, refresh, failed.0, |error| {
+            let file = error.file.as_deref().map(Cow::Borrowed);
+            (error.kind, file, &error.message)
         });
     }
 }
@@ -533,6 +533,12 @@ mod tests {
         )
     }
 
+    fn walked(part: &str) -> EngineRefresh {
+        let mut refresh = EngineRefresh::default();
+        refresh.index.walked = vec![part.to_owned()];
+        refresh
+    }
+
     fn messages(errors: &StoredErrors) -> Vec<&str> {
         errors
             .0
@@ -553,7 +559,7 @@ mod tests {
         ]);
 
         errors.replace(
-            &["src".to_owned()],
+            &walked("src"),
             stored(&[
                 (Some("lib/d.rs"), "d unread again"),
                 (None, "cache unmergeable"),
@@ -575,7 +581,7 @@ mod tests {
     fn a_refresh_of_the_tree_replaces_every_failure() {
         let mut errors = stored(&[(Some("a.rs"), "a unread"), (None, "cache unwritable")]);
 
-        errors.replace(&[String::new()], stored(&[(Some("b.rs"), "b unread")]));
+        errors.replace(&walked(""), stored(&[(Some("b.rs"), "b unread")]));
 
         assert_eq!(messages(&errors), ["b unread"]);
     }

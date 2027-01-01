@@ -138,7 +138,7 @@ impl Followed for Shared {
         let mut built = self.built.write().map_err(|_| BROKEN.to_owned())?;
         let (refresh, walked) = refresh(&mut built.engine).map_err(|error| error.to_string())?;
         let failed = StoredErrors::new(built.engine.index().root(), refresh.errors());
-        built.errors.replace(&refresh.index.walked, failed);
+        built.errors.replace(&refresh, failed);
         drop(built);
         Ok(walked)
     }
@@ -355,7 +355,7 @@ impl Built {
         let refresh = refreshed.map_err(refresh_error)?;
         let failed = StoredErrors::new(self.engine.index().root(), refresh.errors());
         let answer = wire::ok(&RefreshAnswer::new(&refresh, &failed, self.watch.as_ref()));
-        self.errors.replace(&refresh.index.walked, failed);
+        self.errors.replace(&refresh, failed);
         answer
     }
 

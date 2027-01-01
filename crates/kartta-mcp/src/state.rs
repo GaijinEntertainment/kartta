@@ -94,9 +94,11 @@ const fn device(_dir: &Path) -> Option<u64> {
     None
 }
 
-/// One failure the tree gave the index: its text, and the root-relative path it names when that path is in the tree.
+/// One failure the tree gave the index: what failed, its text, and the root-relative path it names when that path is in
+/// the tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Failure {
+    kind: &'static str,
     path: Option<String>,
     pub(crate) text: String,
 }
@@ -114,6 +116,7 @@ impl Failure {
                     .join("/")
             });
         Self {
+            kind: error.label(),
             path,
             text: error.to_string(),
         }
@@ -237,12 +240,10 @@ impl Served {
             .errors()
             .map(|error| Failure::new(error, root))
             .collect();
-        kartta::replace_failures(
-            &mut indexed.errors,
-            &refresh.index.walked,
-            failed,
-            |failure| (failure.path.as_deref().map(Cow::Borrowed), &failure.text),
-        );
+        kartta::replace_failures(&mut indexed.errors, &refresh, failed, |failure| {
+            let path = failure.path.as_deref().map(Cow::Borrowed);
+            (failure.kind, path, &failure.text)
+        });
         drop(indexed);
         let refreshed = Refreshed {
             refresh,

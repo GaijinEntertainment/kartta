@@ -247,6 +247,7 @@ impl Following {
             extracted,
             resolved_again,
             dropped,
+            cache_written: false,
             reconfigured: plan
                 .reconfigured
                 .iter()

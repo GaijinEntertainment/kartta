@@ -222,6 +222,35 @@ fn named_paths_past_the_limit_walk_the_tree_and_say_how_many_parts_they_came_to(
 }
 
 #[test]
+fn a_cache_failure_leaves_the_stats_once_a_refresh_writes_to_the_cache() {
+    let tree = tree(&[("a.py", "def a(): return 1\n"), ("b.txt", "")]);
+    let scratch = tempfile::tempdir().expect("a temporary directory");
+    let cache = scratch.path().join("cache");
+    std::fs::write(&cache, "").expect("a file stands at the cache directory");
+    let mut command = Client::command(&[], "off");
+    command.env("KARTTA_CACHE_DIR", &cache);
+    let mut client = Client::launch(command);
+    let built = client.index(tree.path());
+    let mut edit_and_refresh = |text: &str, path: &str| {
+        std::fs::write(tree.path().join("a.py"), text).expect("the file is written");
+        client.answer("refresh", &json!({"paths": [path]}));
+        let stats = client.answer("index_stats", &json!({}));
+        stats.matches("cannot share per-file data through").count()
+    };
+
+    let failing = edit_and_refresh("def a(): return 2\n", "a.py");
+    std::fs::remove_file(&cache).expect("the cache directory is free");
+    let unread = edit_and_refresh("def a(): return 3\n", "b.txt");
+    let written = edit_and_refresh("def a(): return 4\n", "a.py");
+
+    assert!(
+        built.contains("cannot share per-file data through"),
+        "{built}"
+    );
+    assert_eq!((failing, unread, written), (1, 1, 0));
+}
+
+#[test]
 fn a_refresh_that_finds_no_change_says_so() {
     let tree = go_module();
     let mut client = Client::unwatched(&[]);
