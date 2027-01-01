@@ -798,14 +798,19 @@ impl<'g> Cascade<'g> {
 
     pub(crate) fn includes(&self, file: u32) -> Rc<[u32]> {
         derived(&self.includes, file, || {
-            let mut slots: Vec<u32> = self
-                .graph
-                .file(file)
-                .includes
-                .iter()
+            let held = self.graph.file(file);
+            let imported = (held.bindings.iter()).filter_map(|&binding| {
+                match self.graph.files_of_type(file, binding)[..] {
+                    [one] => Some(one),
+                    _ => None,
+                }
+            });
+            let mut slots: Vec<u32> = (held.includes.iter())
                 .filter_map(|&target| self.graph.slot_of(target))
+                .chain(imported)
                 .collect();
             slots.sort_unstable_by_key(|&slot| self.graph.path_rank(slot));
+            slots.dedup();
             slots.into()
         })
     }
@@ -1034,6 +1039,11 @@ impl<'g> Cascade<'g> {
                     .unwrap_or(binding.last_segment)
             });
             let mut target = binding.target_dir;
+            match self.graph.files_of_type(file, *binding)[..] {
+                [] => {}
+                [one] => target = Some(self.graph.file(one).path),
+                _ => continue,
+            }
             // constraint: a script alias names the file its `require` resolved to, which a module name cannot, since
             // two files can share one or declare none; the name stays bound so that no tier below answers it
             if self.reads_modules()

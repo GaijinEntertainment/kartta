@@ -219,9 +219,11 @@ pub struct Segment<'g> {
     pub lines: RangeInclusive<u32>,
     /// The symbols whose lines overlap them, ordered by the line each starts on, one that encloses others before them.
     pub symbols: Vec<SegmentSymbol<'g>>,
-    /// The files of the graph the file includes directly, in path order.
+    /// The files of the graph the file includes directly, and those that define a name that a Kotlin import of the file
+    /// writes, in path order.
     pub includes: Vec<&'g str>,
-    /// The files of the graph that include the file directly, in path order.
+    /// The files of the graph that include the file directly, and the Kotlin files whose import names a definition of
+    /// it, in path order.
     pub included_by: Vec<&'g str>,
 }
 
@@ -261,11 +263,7 @@ impl Graph {
                 .collect()
         };
 
-        let mut targets: Vec<u32> = file
-            .includes
-            .iter()
-            .filter_map(|&target| self.slot_of(target))
-            .collect();
+        let mut targets: Vec<u32> = self.included(slot).collect();
         let mut sources: Vec<u32> = self.includers_of(slot).collect();
         let (start, mut end) = lines.into_inner();
         if end == u32::MAX {
