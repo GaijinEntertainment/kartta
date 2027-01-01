@@ -1458,15 +1458,15 @@ fun ofAPrivateConstructor(made: Made) = made.made()
         let target = (name.to_owned(), line, tier);
         assert_eq!(callees(&engine, caller), [target], "{caller}");
     }
-    for (caller, function) in [
-        ("p.exact", "hidden"),
-        ("p.below", "hidden"),
-        ("p.ofAnotherPackage", "hidden"),
-        ("p.ofTheAlias", "kept"),
-        ("p.ofTheClass", "kept"),
+    for (caller, function, why) in [
+        ("p.exact", "hidden", Miss::NotAdmitted),
+        ("p.below", "hidden", Miss::NotAdmitted),
+        ("p.ofAnotherPackage", "hidden", Miss::NotAdmitted),
+        ("p.ofTheAlias", "kept", Miss::Ambiguous),
+        ("p.ofTheClass", "kept", Miss::Ambiguous),
     ] {
         let miss = assert_binds_nothing(&engine, caller, function);
-        assert_eq!(miss, Miss::NotAdmitted, "{caller}");
+        assert_eq!(miss, why, "{caller}");
     }
     assert_eq!(may_reach(&engine, "p.hidden"), [] as [&str; 0]);
 }

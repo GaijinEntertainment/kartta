@@ -46,8 +46,17 @@
 //! lower case after a type, `import fx.util.Strings.join`, names an object's member and includes the type's file; and
 //! one whose last name starts in lower case after a package, `import fx.util.twice`, names a top-level function or
 //! property and includes, as `import fx.util.*` does, the Kotlin and Java files of the package's directory under the
-//! source root. A renaming import, `import fx.model.Account as Profile`, binds the type under its new name. A Java
-//! import of a type includes the type's `.kt` file where no `.java` one declares it.
+//! source root. A call binds a function that either import brings in from any file whose header names the package, in
+//! whatever directory: one that the import names ahead of one of a package imported whole. One of the file's own
+//! package comes first where it stands in the file's directory or the call is on a value; elsewhere a bare call that a
+//! package imported whole offers a function too binds neither. Of several files that offer an imported one, those that
+//! the calling file includes come first, and of files of one package the one that shares the most directories with the
+//! calling file answers. Where several are as near, or files of two packages offer it and the calling file does not
+//! include exactly one of them, the call binds nothing. An import by name offers the class of the name beside the
+//! function, where a constructor of it takes the call's count of arguments, and the type alias of the name where no
+//! function has it. A call outside test code passes over a function of test code.
+//! A renaming import, `import fx.model.Account as Profile`, binds the type under its new name. A Java import of a type
+//! includes the type's `.kt` file where no `.java` one declares it.
 //!
 //! # Calls and uses
 //!
@@ -83,7 +92,7 @@
 //! with a body is a call of the property, whose signature ends in its accessors. An extension function or property,
 //! `fun String.shout()`, names the type it extends as its parent, and after a type parameter its bound, which a bare
 //! call alone reads. A call on a value that no member of the value's type answers, `s.shout()`, binds the top-level
-//! extension function of its name that the file sees nearest, its own, its package's or an imported file's, one marked
+//! extension function of its name that the file sees nearest, its own, its package's or one it imports, one marked
 //! `private` in its own file alone, whose type is the value's or one above it, and one of any type, as a guess, on a
 //! value whose type the walk cannot name. On a value of a library's type, which no indexed file declares, it binds one
 //! of another library type of the same package, as a guess. Where the file sees only ones of library types of other

@@ -2761,10 +2761,10 @@ fn a_bare_call_binds_by_name_alone_only_the_free_functions_its_file_s_imports_an
 
     assert_eq!(callees(&graph, "alone"), [""; 0]);
     assert_eq!(callees(&graph, "listed_nowhere"), [""; 0]);
-    assert_eq!(callees(&graph, "named"), ["common/src/locks.kt:1@60"]);
-    assert_eq!(callees(&graph, "starred"), ["common/src/locks.kt:1@60"]);
+    assert_eq!(callees(&graph, "named"), ["common/src/locks.kt:1@70"]);
+    assert_eq!(callees(&graph, "starred"), ["common/src/locks.kt:1@70"]);
     assert_eq!(callees(&graph, "own"), ["common/src/locks.kt:1@60"]);
-    assert_eq!(callees(&graph, "everywhere"), ["lib/text.kt:1@60"]);
+    assert_eq!(callees(&graph, "everywhere"), ["lib/text.kt:1@70"]);
     assert_eq!(callees(&graph, "without_defaults"), [""; 0]);
     assert_eq!(callees(&graph, "constructing"), ["common/src/lock.kt:3@60"]);
     let control = graph_of(Conventions::default(), &files);

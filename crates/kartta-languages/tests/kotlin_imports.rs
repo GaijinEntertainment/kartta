@@ -7,7 +7,7 @@
 
 use std::fs;
 
-use kartta::{BuildOptions, Engine, Limits};
+use kartta::{BuildOptions, Engine, Limits, Miss};
 use tempfile::TempDir;
 
 fn build(files: &[(&str, &str)]) -> (TempDir, Engine) {
@@ -39,6 +39,18 @@ fn callees(engine: &Engine, caller: &str) -> Vec<(String, String, u8)> {
                 reached.confidence,
             )
         })
+        .collect()
+}
+
+/// Why each call of the function `caller` that binds nothing does not, the calls of names outside the tree left out.
+fn missed(engine: &Engine, caller: &str) -> Vec<Miss> {
+    let (_, graph) = engine.graphs().next().expect("the files build one graph");
+    let walk = graph
+        .callees(caller, Limits::new(1).with_unbound(usize::MAX))
+        .expect("the name is defined");
+    (walk.unbound.iter())
+        .map(|call| call.miss)
+        .filter(|&miss| miss != Miss::Undefined)
         .collect()
 }
 
@@ -144,4 +156,293 @@ fn a_call_binds_of_an_included_file_the_functions_its_own_file_imports_alone() {
         callees(&engine, "onMember"),
         one("o/Thing.kt", "o.Thing.sit", 85)
     );
+}
+
+#[test]
+fn a_class_and_a_function_of_the_name_an_import_writes_compete_and_test_code_offers_none_outside_it()
+ {
+    const BUILD: &str = "aaa/src/main/kotlin/tools/Build.kt";
+    const LINK: &str = "aaa/src/main/kotlin/tools/Link.kt";
+    const FACTORIES: &str = "aaa/src/main/kotlin/tools/Factories.kt";
+    let calling = |name: &str| {
+        format!(
+            "package user\n\nimport tools.Build\nimport tools.mock\n\nfun {name}() = Build(1)\n\n\
+             fun {name}Mock() = mock()\n"
+        )
+    };
+    let (_tree, engine) = build(&[
+        (BUILD, "package tools\n\nclass Build(val n: Int)\n"),
+        (
+            LINK,
+            "package tools\n\nclass Link(val host: String, val port: Int) {\n    \
+             constructor(host: String, port: Int, path: String) : this(host + path, port)\n}\n",
+        ),
+        (
+            "aaa/src/main/kotlin/tools/Alias.kt",
+            "package tools\n\nclass Target\n\ntypealias Alias = Target\n",
+        ),
+        (
+            FACTORIES,
+            "package tools\n\nfun Link(url: String) = Link(url, 1)\n\nfun Alias(n: Int) = Target()\n",
+        ),
+        (
+            "aaa/src/main/kotlin/user/Links.kt",
+            "package user\n\nimport tools.Alias\nimport tools.Link\n\nfun parsed() = Link(\"a\")\n\n\
+             fun made() = Link(\"a\", 1)\n\nfun madeApart() = Link(\"a\", 1, \"b\")\n\nfun aliased() = Alias(1)\n",
+        ),
+        (
+            "aaa/src/test/kotlin/tools/BuildSpec.kt",
+            "package tools\n\nfun Build(n: Int) = n\n\nfun mock() = 1\n",
+        ),
+        ("aaa/src/main/kotlin/user/Use.kt", &calling("prod")),
+        ("bbb/src/test/kotlin/user/UseSpec.kt", &calling("spec")),
+    ]);
+
+    assert_eq!(callees(&engine, "prod"), one(BUILD, "tools.Build", 70));
+    assert_eq!(callees(&engine, "prodMock"), []);
+    assert_eq!(callees(&engine, "spec"), one(BUILD, "tools.Build", 70));
+    assert_eq!(
+        callees(&engine, "specMock"),
+        one("aaa/src/test/kotlin/tools/BuildSpec.kt", "tools.mock", 70)
+    );
+    assert_eq!(callees(&engine, "parsed"), one(FACTORIES, "tools.Link", 70));
+    assert_eq!(callees(&engine, "made"), one(LINK, "tools.Link", 70));
+    assert_eq!(
+        callees(&engine, "madeApart"),
+        [
+            one(LINK, "tools.Link", 70),
+            one(LINK, "tools.Link.Link", 70)
+        ]
+        .concat()
+    );
+    assert_eq!(
+        callees(&engine, "aliased"),
+        one(FACTORIES, "tools.Alias", 70)
+    );
+}
+
+const EXTENSIONS: &str = r#"package p
+
+fun make(): Int = 1
+
+fun String.shout(): String = this + "!"
+"#;
+
+const OTHER: &str = r"package z
+
+fun make(): Int = 2
+";
+
+/// A file of the package `package` whose functions call the two of [`EXTENSIONS`] that it imports by `import`, each
+/// named after the call and `suffix`.
+fn calling(package: &str, import: &str, suffix: &str) -> String {
+    format!(
+        "package {package}\n\n{import}\n\nfun shouts{suffix}(text: String) = text.shout()\n\n\
+         fun makes{suffix}() = make()\n"
+    )
+}
+
+#[test]
+fn an_imported_function_binds_from_another_module_and_from_directories_that_follow_no_package() {
+    const BY_NAME: &str = "import p.make\nimport p.shout";
+    for declaring in [
+        "a/src/main/kotlin/p/Ext.kt",
+        "core/common/src/Ext.common.kt",
+    ] {
+        let (_tree, engine) = build(&[
+            (declaring, EXTENSIONS),
+            ("a/src/main/kotlin/z/Other.kt", OTHER),
+            (
+                "a/src/main/kotlin/s/Near.kt",
+                &calling("s", BY_NAME, "Near"),
+            ),
+            (
+                "b/src/main/kotlin/q/Use.kt",
+                &calling("q", BY_NAME, "Named"),
+            ),
+            (
+                "b/src/main/kotlin/r/Star.kt",
+                &calling("r", "import p.*", "Starred"),
+            ),
+            ("core/jvm/test/Apart.kt", &calling("t", BY_NAME, "Apart")),
+            (
+                "core/jvm/test/None.kt",
+                &calling("u", "import p.absent", "None"),
+            ),
+        ]);
+
+        for suffix in ["Near", "Named", "Starred", "Apart"] {
+            let shout = callees(&engine, &format!("shouts{suffix}"));
+            assert_eq!(shout, one(declaring, "p.shout", 70), "shouts{suffix}");
+            let make = callees(&engine, &format!("makes{suffix}"));
+            assert_eq!(make, one(declaring, "p.make", 70), "makes{suffix}");
+        }
+        for caller in ["shoutsNone", "makesNone"] {
+            assert_eq!(callees(&engine, caller), [], "{caller}");
+            assert_eq!(missed(&engine, caller), [Miss::NotAdmitted], "{caller}");
+        }
+    }
+}
+
+const SCOPES: &str = r"package q
+
+import p.make
+import p.shout
+import z.*
+
+fun scopedNamed() = make()
+
+fun scopedNamedValue(text: String) = text.shout()
+
+fun scopedOwn() = held()
+
+fun scopedStarred() = wide()
+";
+
+#[test]
+fn a_function_an_import_names_comes_before_one_of_the_package_and_that_before_one_of_a_star_import()
+{
+    let (_tree, engine) = build(&[
+        ("a/src/main/kotlin/p/Ext.kt", EXTENSIONS),
+        (
+            "a/src/main/kotlin/z/Other.kt",
+            "package z\n\nfun make() = 2\n\nfun String.shout() = 3\n\nfun held() = 4\n\nfun wide() = 5\n",
+        ),
+        ("b/src/main/kotlin/q/Use.kt", SCOPES),
+        (
+            "b/src/main/kotlin/q/Own.kt",
+            "package q\n\nfun held() = 6\n",
+        ),
+        (
+            "c/src/main/kotlin/q/Make.kt",
+            "package q\n\nfun make() = 7\n",
+        ),
+    ]);
+
+    for (caller, file, name, confidence) in [
+        ("scopedNamed", "a/src/main/kotlin/p/Ext.kt", "p.make", 70),
+        (
+            "scopedNamedValue",
+            "a/src/main/kotlin/p/Ext.kt",
+            "p.shout",
+            70,
+        ),
+        ("scopedOwn", "b/src/main/kotlin/q/Own.kt", "q.held", 95),
+        (
+            "scopedStarred",
+            "a/src/main/kotlin/z/Other.kt",
+            "z.wide",
+            70,
+        ),
+    ] {
+        assert_eq!(
+            callees(&engine, caller),
+            one(file, name, confidence),
+            "{caller}"
+        );
+    }
+}
+
+const GENERATORS: &str = r"package m
+
+import lib.Arb
+
+fun Arb.Companion.shared(): Int = 1
+
+fun <T> Arb<T>.named(): Int = 1
+
+fun bare(): Int = 1
+";
+
+/// A file of the package `package` that calls the three functions of [`GENERATORS`], each call in a function named
+/// after it and `suffix`.
+fn generating(package: &str, suffix: &str) -> String {
+    format!(
+        "package {package}\n\nimport lib.Arb\nimport m.*\n\nfun shared{suffix}() = Arb.shared()\n\n\
+         fun <T> named{suffix}(arb: Arb<T>) = arb.named()\n\nfun unknown{suffix}() = lib.arb().named()\n\n\
+         fun bare{suffix}() = bare()\n"
+    )
+}
+
+#[test]
+fn of_several_modules_that_an_import_reaches_the_nearest_answers_and_a_tie_is_ambiguous() {
+    const ONE: &str = "one/src/test/kotlin/m/Generators.kt";
+    let (_tree, engine) = build(&[
+        (ONE, GENERATORS),
+        ("two/src/test/kotlin/m/Generators.kt", GENERATORS),
+        (
+            "one/src/test/kotlin/n/NearTest.kt",
+            &generating("n", "Near"),
+        ),
+        (
+            "three/src/test/kotlin/n/FarTest.kt",
+            &generating("n", "Far"),
+        ),
+    ]);
+
+    assert_eq!(callees(&engine, "sharedNear"), one(ONE, "m.shared", 70));
+    assert_eq!(callees(&engine, "namedNear"), one(ONE, "m.named", 70));
+    assert_eq!(callees(&engine, "unknownNear"), one(ONE, "m.named", 15));
+    assert_eq!(callees(&engine, "bareNear"), one(ONE, "m.bare", 70));
+    for caller in ["sharedFar", "namedFar", "unknownFar", "bareFar"] {
+        assert_eq!(callees(&engine, caller), [], "{caller}");
+        assert_eq!(missed(&engine, caller), [Miss::Ambiguous], "{caller}");
+    }
+}
+
+#[test]
+fn of_files_as_near_that_declare_an_imported_extension_the_one_of_an_imported_type_answers() {
+    const EITHER: &str = "a/src/main/kotlin/p/Either.kt";
+    let declaring = |ty: &str| {
+        format!(
+            "package p\n\nclass {ty}\n\nfun {ty}.chain(): Int = 1\n\nfun <T> parse(): T = TODO()\n"
+        )
+    };
+    let (_tree, engine) = build(&[
+        (EITHER, &declaring("Either")),
+        ("a/src/main/kotlin/p/Ior.kt", &declaring("Ior")),
+        (
+            "b/src/main/kotlin/q/Typed.kt",
+            "package q\n\nimport p.Either\nimport p.chain\n\nfun chains(e: Either) = lib.parse(e).chain()\n",
+        ),
+        (
+            "b/src/main/kotlin/q/Plain.kt",
+            "package q\n\nimport p.chain\n\nfun chainsAny() = lib.parse().chain()\n",
+        ),
+    ]);
+
+    assert_eq!(callees(&engine, "chains"), one(EITHER, "p.chain", 15));
+    assert_eq!(callees(&engine, "chainsAny"), []);
+}
+
+#[test]
+fn no_nearness_tells_which_of_two_packages_imported_whole_a_call_means() {
+    const PACKAGE: &str = "fun String.shout(): Int = 1\n\nfun make(): Int = 1\n";
+    let (_tree, engine) = build(&[
+        (
+            "server/src/main/kotlin/m/Server.kt",
+            &format!("package m\n\n{PACKAGE}"),
+        ),
+        (
+            "client/src/main/kotlin/n/Client.kt",
+            &format!("package n\n\n{PACKAGE}"),
+        ),
+        (
+            "server/src/test/kotlin/q/UseTest.kt",
+            "package q\n\nimport m.*\nimport n.*\n\nfun shouts(text: String) = text.shout()\n\nfun makes() = make()\n",
+        ),
+        (
+            "server/src/main/kotlin/r/Own.kt",
+            "package r\n\nimport m.*\nimport n.*\n\nfun ownShouts(text: String) = text.shout()\n\n\
+             fun ownMakes() = make()\n",
+        ),
+    ]);
+
+    let own = "server/src/main/kotlin/m/Server.kt";
+    assert_eq!(callees(&engine, "ownShouts"), one(own, "m.shout", 70));
+    assert_eq!(callees(&engine, "ownMakes"), one(own, "m.make", 70));
+    for caller in ["shouts", "makes"] {
+        assert_eq!(callees(&engine, caller), [], "{caller}");
+        assert_eq!(missed(&engine, caller), [Miss::Ambiguous], "{caller}");
+    }
 }
