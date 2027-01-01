@@ -2512,7 +2512,7 @@ fn every_data_kind_a_language_states_unrecorded_flags_its_references() {
 }
 
 #[test]
-fn a_shader_field_carries_no_flag_with_a_recorded_read_or_without_one() {
+fn a_shader_field_says_some_uses_go_unrecorded_only_without_a_recorded_read() {
     let tree = tempfile::tempdir().expect("a temporary directory");
     fs::write(
         tree.path().join("ray.hlsl"),
@@ -2532,7 +2532,134 @@ fn a_shader_field_carries_no_flag_with_a_recorded_read_or_without_one() {
         let field = part(&answer, "dshl");
         assert_eq!(field["symbol"]["kind"], "field", "{name}: {field}");
         assert_eq!(field["total"], total, "{name}: {field}");
-        assert_eq!(keys(field), REFERENCES_KEYS, "{name}: {field}");
+        assert_eq!(
+            field.get("some_uses_unrecorded"),
+            (total == 0).then_some(&json!(true)),
+            "{name}: {field}"
+        );
+        assert_eq!(field.get("data_uses_unrecorded"), None, "{name}: {field}");
+    }
+}
+
+#[test]
+fn a_field_with_no_recorded_use_says_that_some_uses_can_go_unrecorded() {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    for (file, source) in [
+        (
+            "conf.ts",
+            "export class Conf { onlyHere = 1; plain = 2; }\n",
+        ),
+        (
+            "use.ts",
+            "import { Conf } from \"./conf\";\n\
+             export function take({ onlyHere }: Conf) { return onlyHere; }\n\
+             export function read(c: Conf) { return c.plain; }\n",
+        ),
+        ("conf.py", "class Conf:\n    limit = 3\n    plain = 4\n"),
+        (
+            "use.py",
+            "from conf import Conf\n\n\ndef by_name(c: Conf):\n    return getattr(c, \"limit\")\n\n\n\
+             def read(c: Conf):\n    return c.plain\n\n\nprint(by_name(Conf()), read(Conf()))\n",
+        ),
+    ] {
+        fs::write(tree.path().join(file), source).expect("a source file");
+    }
+    let kartta = open(tree.path());
+    ok(
+        &kartta,
+        "build",
+        &json!({ "languages": ["typescript", "python"] }),
+    );
+
+    for (graph, name, total) in [
+        ("jsts", "Conf.onlyHere", 0),
+        ("jsts", "Conf.plain", 1),
+        ("python", "Conf.limit", 0),
+        ("python", "Conf.plain", 0),
+    ] {
+        let answer = ok(
+            &kartta,
+            "references",
+            &json!({ "name": name, "lang": graph, "limit": 10 }),
+        );
+
+        let field = part(&answer, graph);
+        assert_eq!(field["symbol"]["kind"], "field", "{name}: {field}");
+        assert_eq!(field["total"], total, "{name}: {field}");
+        assert_eq!(
+            field.get("some_uses_unrecorded"),
+            (total == 0).then_some(&json!(true)),
+            "{name}: {field}"
+        );
+    }
+}
+
+#[test]
+fn a_field_a_file_s_top_level_uses_does_not_say_that_some_uses_go_unrecorded() {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    fs::write(
+        tree.path().join("conf.py"),
+        "class Conf:\n    limit = 3\n\n\nprint(Conf().limit)\n",
+    )
+    .expect("conf.py");
+    let kartta = open(tree.path());
+    ok(&kartta, "build", &Value::Null);
+
+    let answer = ok(
+        &kartta,
+        "references",
+        &json!({ "name": "limit", "limit": 9 }),
+    );
+
+    let field = part(&answer, "python");
+    assert_eq!(field["total"], 0, "{field}");
+    assert_eq!(field["file_scope"][0]["file"], "conf.py", "{field}");
+    assert_eq!(field.get("some_uses_unrecorded"), None, "{field}");
+}
+
+#[test]
+fn a_field_whose_uses_the_confidence_floor_leaves_out_does_not_say_that_some_go_unrecorded() {
+    let tree = tempfile::tempdir().expect("a temporary directory");
+    fs::write(
+        tree.path().join("point.go"),
+        "package point\n\ntype Point struct{ X int }\n\nfunc Read(p Point) int { return p.X }\n",
+    )
+    .expect("point.go");
+    let kartta = open(tree.path());
+    ok(&kartta, "build", &Value::Null);
+
+    for (params, total, below, flagged) in [
+        (json!({ "name": "X", "limit": 0 }), 1, 0, false),
+        (
+            json!({ "name": "X", "limit": 9, "min_confidence": 255 }),
+            0,
+            1,
+            false,
+        ),
+        (
+            json!({ "name": "X", "limit": 9, "access": "write" }),
+            0,
+            0,
+            true,
+        ),
+        (
+            json!({ "name": "X", "limit": 9, "min_confidence": 255, "access": "write" }),
+            0,
+            0,
+            true,
+        ),
+    ] {
+        let answer = ok(&kartta, "references", &params);
+
+        let field = part(&answer, "go");
+        assert_eq!(field["sites"], json!([]), "{params}: {field}");
+        assert_eq!(field["total"], total, "{params}: {field}");
+        assert_eq!(field["below_confidence"], below, "{params}: {field}");
+        assert_eq!(
+            field.get("some_uses_unrecorded").is_some(),
+            flagged,
+            "{params}: {field}"
+        );
     }
 }
 
@@ -2671,6 +2798,7 @@ fn a_rust_field_with_no_recorded_site_is_told_from_an_unused_constant() {
     let field = part(&field, "rust");
     assert_eq!(field["total"], 0, "{field}");
     assert_eq!(field["data_uses_unrecorded"], true, "{field}");
+    assert_eq!(field.get("some_uses_unrecorded"), None, "{field}");
     let constant = part(&constant, "rust");
     assert_eq!(constant["total"], 0, "{constant}");
     assert_eq!(keys(constant), REFERENCES_KEYS, "{constant}");

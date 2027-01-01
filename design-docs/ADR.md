@@ -76,7 +76,7 @@ lost, and what would reopen it.
 - [4.32 Refresh the wire's engine in place where its build kept stamps](/design-docs/adr/4.32-wire-refresh.md)
 - [4.33 Follow the tree over the wire only when a build asks](/design-docs/adr/4.33-wire-follow.md)
 - [4.34 Say how a symbol method read a name, and why it matched nothing](/design-docs/adr/4.34-wire-name-misses.md)
-- [4.35 Flag a references part where its language records none of its symbol's uses](/design-docs/adr/4.35-wire-unrecorded-uses.md)
+- [4.35 Flag a references part where its graph misses uses of its symbol](/design-docs/adr/4.35-wire-unrecorded-uses.md)
 - [4.45 Drop a handle's engine before its next build walks, and keep what a cancel leaves](/design-docs/adr/4.45-wire-build-lifecycle.md)
 - [4.52 Hold the wire to a hand-written reference and to golden answers every binding replays](/design-docs/adr/4.52-wire-reference.md)
 - [4.57 State what each wire method takes and what its answer left out](/design-docs/adr/4.57-wire-params-answers.md)

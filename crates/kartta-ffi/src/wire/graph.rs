@@ -405,6 +405,8 @@ pub(crate) struct ReferencesView<'g> {
     type_uses_unrecorded: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     data_uses_unrecorded: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    some_uses_unrecorded: bool,
 }
 
 impl<'g> ReferencesView<'g> {
@@ -418,6 +420,9 @@ impl<'g> ReferencesView<'g> {
             },
             type_uses_unrecorded,
             data_uses_unrecorded: data_uses_unrecorded || references.local_value,
+            some_uses_unrecorded: references.symbol.kind == SymbolKind::Field
+                && !data_uses_unrecorded
+                && references.holds_no_use(),
             references: Wired(references),
         }
     }
