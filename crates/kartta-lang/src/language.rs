@@ -901,9 +901,9 @@ pub enum Receivers {
     /// Each name a union spells is the type the file that writes it declares or imports by that name, through the
     /// re-exports of the imported file, and an alias is the types its [value types](crate::Symbol::value_types) name.
     /// Else it is one of the name, which binds at `kartta_graph::confidence::UNIQUE` at most. Under
-    /// [`ValueUses::Imported`] a name a call writes as a class's ([`NamedMemberCalls::OnWrittenClasses`]) and the
-    /// class a chain of one call constructs are read the same way, and a chain that a function found at a lower
-    /// confidence starts binds at that confidence at most.
+    /// [`ValueUses::Imported`] a name a call writes as a class's ([`NamedMemberCalls::OnWrittenClasses`]), the owner a
+    /// chain of calls starts at and the type each call of it returns are read the same way, and a chain that a function
+    /// found at a lower confidence starts binds at that confidence at most.
     ///
     /// A value type can spell a union too, after its `?` where a `Promise` holds the value. A chain that ends there
     /// binds as a receiver of that union does, its names read in the file of the definition that returns it. A chain
