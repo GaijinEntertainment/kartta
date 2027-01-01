@@ -5,12 +5,13 @@ usage: harness probe list
 
 A crate probe is copied to <cache>/probes/<name> with its paths into `../../../crates` pointed at the configured
 checkout, and built there into its own target with the checkout's toolchain pin unless the probe pins its own; the last
-line printed is the release directory. A crate probe with no committed Cargo.lock resolves against a copy of the
-checkout's, and its build stops on a registry package that lock does not pin. A probe of kind
-`scratch` is a source file to place in a scratch worktree of kartta, as its line says; a `script` probe runs as it is.
+line printed is the release directory. Each build holds to a committed Cargo.lock: the probe's own, or a copy of the
+checkout's for a probe that commits none, as one that builds from kartta's crates does, since each of their bumps would
+leave a lock of its own behind. The build stops on a lock that no longer matches, and on a registry package that the
+checkout's does not pin. A probe of kind `scratch` is a source file to place in a scratch worktree of kartta, as its
+line says; a `script` probe runs as it is.
 """
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -67,6 +68,11 @@ def registry_packages(lock):
             if package.get("source", "").startswith("registry+")}
 
 
+def pointed_at(manifest, crates):
+    """The text of a probe's manifest with each path into `../../../crates` under the directory `crates`."""
+    return manifest.replace('path = "../../../crates', f'path = "{crates.as_posix()}')
+
+
 def build(name):
     kind, _ = CATALOGUE.get(name, (None, None))
     if kind not in ("crate", "go"):
@@ -82,28 +88,31 @@ def build(name):
     if not (work / "rust-toolchain.toml").exists():
         shutil.copy(harnesscfg.kartta() / "rust-toolchain.toml", work)
     manifest = work / "Cargo.toml"
-    checkout = str(harnesscfg.kartta() / "crates")
-    manifest.write_text(re.sub(r'path = "\.\./\.\./\.\./crates', f'path = "{checkout}', manifest.read_text()))
+    manifest.write_text(pointed_at(manifest.read_text(), harnesscfg.kartta() / "crates"))
     target = work / "target"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target))
     env.setdefault("CARGO_BUILD_JOBS", "4")
-    command = ["cargo", "build", "--release", "--manifest-path", str(manifest)]
+    fetch = ["cargo", "fetch", "--manifest-path", str(manifest)]
     lock = work / "Cargo.lock"
     committed = subprocess.run(["git", "ls-files", "--error-unmatch", "Cargo.lock"], cwd=PROBES / name,
                                capture_output=True).returncode == 0
     if committed:
         shutil.copy(PROBES / name / "Cargo.lock", lock)
+        if subprocess.run([*fetch, "--locked"], cwd=work, env=env).returncode:
+            sys.exit(f"harness probe build: cargo's error is above; where it cannot update the lock file, {name}'s "
+                     "Cargo.lock no longer matches its Cargo.toml: renew it with `cargo update --workspace "
+                     f"--manifest-path {(PROBES / name / 'Cargo.toml').as_posix()}` and commit it")
     else:
         checkout_lock = harnesscfg.kartta() / "Cargo.lock"
         shutil.copy(checkout_lock, lock)
-        subprocess.run(["cargo", "fetch", "--manifest-path", str(manifest)], cwd=work, env=env, check=True)
+        subprocess.run(fetch, cwd=work, env=env, check=True)
         stray = sorted(registry_packages(lock) - registry_packages(checkout_lock))
         if stray:
             names = ", ".join(f"{package} {version}" for package, version in stray)
             sys.exit(f"harness probe build: {name} resolves {names}, which the checkout's Cargo.lock does not pin; "
                      "write its requirement at the lock's version, or commit a Cargo.lock for the probe")
-        command.append("--locked")
-    subprocess.run(command, cwd=work, env=env, check=True)
+    subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path", str(manifest)], cwd=work, env=env,
+                   check=True)
     print(target / "release")
 
 

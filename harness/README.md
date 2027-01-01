@@ -30,10 +30,10 @@ The harness of a unit's worktree, which holds no `config.toml`, reads the main c
 
 On Windows, from Git Bash, these run as on macOS, and CI runs their selftests there: `harness parity` `rev`, `answers`,
 `compare`, `call`, `diffcall`, `pair` and `perf`, `harness dump` `one`, `many`, `families`, `bisect` and `prune`,
-`harness edges`, `harness time ab`, `harness gates rust` and `harness proof mutate`. `harness time` `extract`,
-`cacheshare` and `roots` and `harness audit defaults` run there too, without a selftest in CI. Git Bash rewrites an
-argument that looks like a path, as `/etc/hosts`, unless `MSYS_NO_PATHCONV=1` is set; with it set, write each path as
-`C:/trees/tokio`, since `/c/trees/tokio` then reaches the harness as it stands.
+`harness edges`, `harness time ab`, `harness gates rust`, `harness proof mutate` and `harness probe build`.
+`harness time` `extract`, `cacheshare` and `roots` and `harness audit defaults` run there too, without a selftest in CI.
+Git Bash rewrites an argument that looks like a path, as `/etc/hosts`, unless `MSYS_NO_PATHCONV=1` is set; with it set,
+write each path as `C:/trees/tokio`, since `/c/trees/tokio` then reaches the harness as it stands.
 
 ## Flows
 

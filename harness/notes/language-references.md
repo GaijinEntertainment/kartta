@@ -29,7 +29,8 @@
 
 `harness probe list` names each probe with how it builds and runs; `harness probe build <name>` copies a crate or Go
 probe to `<cache>/probes/<name>` and builds it there, a crate probe with its paths into `../../../crates` pointed at the
-configured checkout, and one with no committed `Cargo.lock` against a copy of the checkout's.
+configured checkout, and one with no committed `Cargo.lock` against a copy of the checkout's. A probe on kartta's crates
+commits none, since each of their bumps would leave it behind.
 
 - Parse trees: `tstree <language> <file> [word,...]` prints a file's tree-sitter parse one node per line with its
   field, kind, span and leaf text, under the grammar of the kartta language it names at the version the checkout's
