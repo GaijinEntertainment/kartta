@@ -1878,7 +1878,7 @@ fn a_call_answers_eight_subjects_and_names_the_ones_past_them() {
 
 #[test]
 fn a_cut_answer_stays_within_its_budget_and_names_the_files_it_left_out() {
-    let calls: Vec<(String, String)> = (0..300)
+    let calls: Vec<(String, String)> = (0..200)
         .map(|at| {
             (
                 format!("use{at:03}/u.go"),
@@ -1909,17 +1909,218 @@ fn a_cut_answer_stays_within_its_budget_and_names_the_files_it_left_out() {
     assert!(answer.len() <= 20_000, "{} bytes", answer.len());
     assert!(
         answer
-            .starts_with("== lib.Target (go function) lib/target.go:3-5: 300 calls in 300 files\n")
+            .starts_with("== lib.Target (go function) lib/target.go:3-5: 200 calls in 200 files\n")
     );
-    assert!(listed > 100 && listed < 300, "{listed} files listed");
+    assert!(listed > 100 && listed < 200, "{listed} files listed");
     assert!(
         cut.starts_with(&format!(
             "also in {} files: use{listed:03}/u.go (1), ",
-            300 - listed
+            200 - listed
         )),
         "{cut}"
     );
     assert!(cut.ends_with(" more"), "{cut}");
+}
+
+#[test]
+fn a_file_that_does_not_fit_is_named_and_each_later_one_that_fits_is_shown() {
+    let users = |package: &str, count: usize| {
+        let users = (0..count)
+            .map(|at| {
+                format!(
+                    "func use{at}() {{\n\tlib.Target(\"{}\")\n}}\n",
+                    "x".repeat(90)
+                )
+            })
+            .collect::<Vec<_>>()
+            .concat();
+        format!("package {package}\n\nimport \"example.com/m/lib\"\n\n{users}")
+    };
+    let tree = tree(&[
+        ("go.mod", "module example.com/m\n\ngo 1.22\n"),
+        (
+            "lib/target.go",
+            "package lib\n\nfunc Target(text string) string {\n\treturn text\n}\n",
+        ),
+        ("a/u.go", &users("a", 1)),
+        ("b/u.go", &users("b", 300)),
+        ("c/u.go", &users("c", 1)),
+        ("d/u.go", &users("d", 1)),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "Target"}));
+    let files: Vec<&str> = (answer.lines())
+        .filter(|line| line.ends_with("/u.go"))
+        .collect();
+
+    assert_eq!(files, ["a/u.go", "c/u.go", "d/u.go"], "{answer}");
+    assert!(
+        answer.ends_with("\nalso in 1 file: b/u.go (300)"),
+        "{answer}"
+    );
+}
+
+#[test]
+fn a_first_file_that_passes_the_budget_alone_is_cut_at_a_row_and_counts_the_rows_past_it() {
+    let users = |package: &str, count: usize| {
+        let users = (0..count)
+            .map(|at| {
+                format!(
+                    "func use{at}() {{\n\tlib.Target(\"{}\")\n}}\n",
+                    "x".repeat(90)
+                )
+            })
+            .collect::<Vec<_>>()
+            .concat();
+        format!("package {package}\n\nimport \"example.com/m/lib\"\n\n{users}")
+    };
+    let tree = tree(&[
+        ("go.mod", "module example.com/m\n\ngo 1.22\n"),
+        (
+            "lib/target.go",
+            "package lib\n\nfunc Target(text string) string {\n\treturn text\n}\n",
+        ),
+        ("a/u.go", &users("a", 300)),
+        ("b/u.go", &users("b", 2)),
+        ("c/u.go", &users("c", 1)),
+    ]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "Target"}));
+    let first_row = format!(
+        "\na/u.go\n  6: lib.Target(\"{}\")  [call in a.use0]",
+        "x".repeat(90)
+    );
+    let shown = answer.matches("  [call in a.use").count();
+
+    assert!(answer.len() <= 20_000, "{} bytes", answer.len());
+    assert!(answer.contains(&first_row), "{answer}");
+    assert!(shown > 100 && shown < 300, "{shown} rows shown");
+    assert!(
+        answer.contains(&format!("\n  +{} more here\n", 300 - shown)),
+        "{answer}"
+    );
+}
+
+#[test]
+fn a_list_that_read_a_hundred_files_that_do_not_fit_leaves_out_the_rest_unread() {
+    let users = |package: &str, count: usize| {
+        let read = format!("\treturn lib.Target + \"{}\"\n", "x".repeat(200));
+        let users = (0..count)
+            .map(|at| format!("func use{at}() string {{\n{read}}}\n"))
+            .collect::<Vec<_>>()
+            .concat();
+        format!("package {package}\n\nimport \"example.com/m/lib\"\n\n{users}")
+    };
+    let large: Vec<(String, String)> = (0..100)
+        .map(|at| (format!("b{at:03}/u.go"), users("b", 100)))
+        .collect();
+    let (first, last) = (users("a", 1), users("c", 1));
+    let mut files: Vec<(&str, &str)> = large
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    files.extend([
+        ("go.mod", "module example.com/m\n\ngo 1.22\n"),
+        ("lib/target.go", "package lib\n\nconst Target = \"t\"\n"),
+        ("a/u.go", first.as_str()),
+        ("c/u.go", last.as_str()),
+    ]);
+    let tree = tree(&files);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "Target"}));
+
+    assert!(answer.contains("\na/u.go\n"), "{answer}");
+    assert!(!answer.contains("\nc/u.go\n"), "{answer}");
+    assert!(answer.contains("\nalso in 101 files: "), "{answer}");
+}
+
+#[test]
+fn a_file_used_in_and_outside_definitions_past_the_budget_leaves_bytes_for_both_lists() {
+    let scripts: Vec<(String, String)> = (0..300)
+        .flat_map(|at| {
+            let call = format!("target(\"{}\")\n", "x".repeat(90));
+            [
+                (
+                    format!("calls/c{at:03}.py"),
+                    format!("from lib import target\n\n\ndef use():\n    {call}"),
+                ),
+                (
+                    format!("tops/t{at:03}.py"),
+                    format!("from lib import target\n\n{call}"),
+                ),
+            ]
+        })
+        .collect();
+    let mut files: Vec<(&str, &str)> = scripts
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    files.push(("lib.py", "def target(text):\n    return text\n"));
+    let tree = tree(&files);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "lib.py"}));
+    let listed = |directory: &str| {
+        (answer.lines())
+            .filter(|line| line.starts_with(directory))
+            .count()
+    };
+    let cuts = (answer.lines())
+        .filter(|line| line.starts_with("also in "))
+        .count();
+
+    assert!(answer.len() <= 20_000, "{} bytes", answer.len());
+    assert!(listed("calls/") > 50, "{answer}");
+    assert!(listed("tops/") > 0, "{answer}");
+    assert_eq!(cuts, 2, "{answer}");
+}
+
+#[test]
+fn sections_that_pass_the_budget_at_their_least_name_fewer_of_the_files_they_leave_out() {
+    let names: Vec<String> = (0..8).map(|at| format!("target{at}")).collect();
+    let imports: String = names.iter().fold(String::new(), |mut text, name| {
+        let _ = writeln!(text, "from {name} import {name}");
+        text
+    });
+    let calls = |indent: &str| {
+        names.iter().fold(String::new(), |mut text, name| {
+            let _ = writeln!(text, "{indent}{name}(\"{}\")", "x".repeat(90));
+            text
+        })
+    };
+    let mut files: Vec<(String, String)> = (names.iter())
+        .map(|name| {
+            (
+                format!("{name}.py"),
+                format!("def {name}(text):\n    return text\n"),
+            )
+        })
+        .collect();
+    for at in 0..100 {
+        files.push((
+            format!("calls/c{at:03}.py"),
+            format!("{imports}\n\ndef use():\n{}", calls("    ")),
+        ));
+        files.push((
+            format!("tops/t{at:03}.py"),
+            format!("{imports}\n{}", calls("")),
+        ));
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let tree = tree(&files);
+    let mut client = compact(tree.path());
+    let subjects: Vec<String> = names.iter().map(|name| format!("{name}.py")).collect();
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": subjects}));
+
+    assert!(answer.len() <= 20_000, "{} bytes", answer.len());
+    assert_eq!(answer.matches("\nalso in ").count(), 16, "{answer}");
 }
 
 #[test]

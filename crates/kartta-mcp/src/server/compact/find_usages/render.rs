@@ -21,8 +21,9 @@ use super::{
 use crate::render::{Graphless, SUGGESTIONS, kind, one_or_two, span, uses_it, why_unbound};
 use crate::server::compact::{counted, echoed, left_out_line};
 
-/// How many bytes an answer holds before its sections are cut: a client moves a tool result past 50,000 characters out
-/// of the agent's context, and agent runs read a usages answer of about 5,000.
+/// How many bytes an answer holds before its sections are cut, the line that names its repository among them: a client
+/// moves a tool result past 50,000 characters out of the agent's context, and agent runs read a usages answer of about
+/// 5,000.
 const BUDGET: usize = 20_000;
 
 /// The bytes the legend of the marks and the note on file-level code take at most, held back from the sections.
@@ -37,9 +38,13 @@ const TEXT_ESTIMATE: usize = 60;
 /// How many bytes of a line of code a row shows: past them the line is cut at a character and ends with `…`.
 const LINE_BYTES: usize = 160;
 
-/// The fewest bytes a row takes, its line number and its brackets: a block whose rows cannot fit at this size is left
-/// out before its file is read.
-const ROW_BYTES_LEAST: usize = 10;
+/// The fewest bytes a row takes beside its line of code and the names in its brackets: a block whose rows cannot fit at
+/// this size is left out before its file is read.
+const ROW_BYTES_LEAST: usize = 17;
+
+/// How many files a list reads that then do not fit before it leaves out the rest unread: thousands may follow, and a
+/// read of each can take the call past 1 s.
+const MISFITS_READ: usize = 100;
 
 /// The most bytes a file-level user's block takes past its path: the mark of a file changed since indexed, its row's
 /// line number, its line of code cut at [`LINE_BYTES`], its label and its mark.
@@ -66,41 +71,32 @@ const CHANGED_LINE: &str = "a file marked (changed since indexed) is not as the 
                             another line now; index_stats with root and refresh: true reads it again";
 
 /// Writes the answer of `subjects`, read from the files of `index`, and the line that names the subjects past
-/// those a call answers.
+/// those a call answers. An answer that passes [`BUDGET`] is written again, each list then leaving the later ones the
+/// bytes they take at least. Where the sections together still take more, each list names fewer files.
 pub(super) fn answer(index: &Index, subjects: &[Subject<'_>], left_out: &[String]) -> String {
-    let drafts: Vec<Vec<Draft<'_, '_>>> = subjects.iter().map(drafts).collect();
-    let full: usize = drafts.iter().flatten().map(Draft::estimate).sum();
-    let mut writer = Writer {
-        texts: Texts::new(index),
-        marks: 0,
-        closure: false,
-        file_level: false,
-        changed: false,
-    };
+    let mut drafts: Vec<Draft<'_, '_>> = subjects.iter().flat_map(drafts).collect();
     let echoes: Vec<String> = (left_out.iter())
         .map(|subject| echoed(subject).into_owned())
         .collect();
     let tail = left_out_line(&echoes, "subject", "subjects")
         .map_or_else(String::new, |line| format!("\n\n{line}"));
-    let sections = drafts.iter().map(Vec::len).sum::<usize>();
-    let usable = BUDGET.saturating_sub(tail.len() + LEGEND_BYTES + 2 * sections);
-    let mut answer = String::new();
-    let mut allowed = 0;
-    for draft in drafts.iter().flatten() {
-        if !answer.is_empty() {
-            answer.push_str("\n\n");
-        }
-        allowed += (usable * draft.estimate() / full.max(1)).max(FLOOR);
-        let share = if full <= usable {
-            usable.saturating_sub(answer.len()).max(FLOOR)
-        } else {
-            allowed.saturating_sub(answer.len()).max(FLOOR)
-        };
-        writer.draft(&mut answer, draft, share);
+    let usable = BUDGET.saturating_sub(tail.len() + LEGEND_BYTES + 2 * drafts.len());
+    let mut writer = Writer::new(Texts::new(index));
+    let answer = writer.answer(&drafts, usable, &tail);
+    let repository = "[repository ]\n".len() + index.root().as_os_str().len();
+    if answer.len() + repository <= BUDGET {
+        return answer;
     }
-    answer.push_str(&tail);
-    writer.legend(&mut answer);
-    answer
+    let usable = usable.saturating_sub(repository);
+    writer.measure(&mut drafts);
+    if drafts.iter().map(Draft::takes_least).sum::<usize>() > usable {
+        writer.name_bytes = NAMED_BYTES / drafts.len();
+        writer.measure(&mut drafts);
+    }
+    let name_bytes = writer.name_bytes;
+    let mut writer = Writer::new(writer.texts);
+    writer.name_bytes = name_bytes;
+    writer.answer(&drafts, usable, &tail)
 }
 
 /// The line that says what a name that selected no symbol names instead, among the definitions of the `searched`
@@ -183,16 +179,16 @@ fn place(family: &str, definition: &Definition<'_>) -> String {
 
 /// `names` joined by `, `, as many as fit [`NAMED_BYTES`], and a count of the rest.
 fn named(names: impl ExactSizeIterator<Item = String>) -> String {
-    named_shown(names).0
+    named_shown(names, NAMED_BYTES).0
 }
 
 /// What [`named`] writes, and how many of `names` it shows.
-fn named_shown(names: impl ExactSizeIterator<Item = String>) -> (String, usize) {
+fn named_shown(names: impl ExactSizeIterator<Item = String>, bytes: usize) -> (String, usize) {
     let total = names.len();
     let mut joined = String::new();
     let mut shown = 0;
     for name in names {
-        if shown > 0 && joined.len() + name.len() > NAMED_BYTES {
+        if shown > 0 && joined.len() + name.len() > bytes {
             break;
         }
         if shown > 0 {
@@ -259,6 +255,8 @@ fn loose(left_out: usize) -> String {
 #[derive(Debug, Default)]
 struct Draft<'s, 'g> {
     pieces: Vec<Piece<'s, 'g>>,
+    /// The bytes each piece takes at least, measured once an answer has passed [`BUDGET`]; empty before.
+    least: Vec<usize>,
 }
 
 /// One part of a section.
@@ -291,6 +289,21 @@ struct Block<'s, 'g> {
     test: bool,
 }
 
+impl Block<'_, '_> {
+    /// The fewest bytes its rows take, reckoned without their lines of code.
+    fn bytes_least(&self) -> usize {
+        (self.rows.iter())
+            .map(|row| {
+                let holder = match row.used {
+                    Used::Implements { .. } => 0,
+                    _ => row.holder.qualified_name.len(),
+                };
+                ROW_BYTES_LEAST + holder + row.target.map_or(0, str::len)
+            })
+            .sum()
+    }
+}
+
 /// The sites of a name that bound no definition, as a section lists them.
 #[derive(Debug)]
 struct Unbound<'s, 'g> {
@@ -305,6 +318,19 @@ struct Unbound<'s, 'g> {
 impl Draft<'_, '_> {
     fn line(&mut self, line: String) {
         self.pieces.push(Piece::Line(line));
+    }
+
+    /// The bytes the pieces before the one `at` leave it: a line's own, and a list's least where it is measured.
+    fn held_back(&self, at: usize) -> usize {
+        match &self.pieces[at] {
+            Piece::Line(line) => line.len() + 1,
+            _ => self.least.get(at).copied().unwrap_or(0),
+        }
+    }
+
+    /// The bytes the section takes at least, 0 before its pieces are measured.
+    fn takes_least(&self) -> usize {
+        self.least.iter().sum()
     }
 
     /// The bytes the section is reckoned to take written whole, each line of code at [`TEXT_ESTIMATE`].
@@ -1002,46 +1028,102 @@ struct Writer<'i> {
     closure: bool,
     file_level: bool,
     changed: bool,
+    /// The bytes of names a list that leaves files out writes before it counts the rest.
+    name_bytes: usize,
 }
 
-impl Writer<'_> {
-    /// Writes `draft` into `answer` within `share` bytes, its lines first held back from what its lists may take.
-    fn draft(&mut self, answer: &mut String, draft: &Draft<'_, '_>, share: usize) {
-        let start = answer.len();
-        let mut held_back: usize = (draft.pieces.iter())
-            .map(|piece| match piece {
-                Piece::Line(line) => line.len() + 1,
-                Piece::Files(_) | Piece::Unbound(_) | Piece::TopLevel(_) => 0,
-            })
-            .sum();
-        for piece in &draft.pieces {
-            if answer.len() > start {
-                answer.push('\n');
-            }
-            let room = share.saturating_sub(answer.len() - start + held_back);
-            match piece {
-                Piece::Line(line) => {
-                    answer.push_str(line);
-                    held_back -= line.len() + 1;
-                }
-                Piece::Files(blocks) => self.files(answer, blocks, room),
-                Piece::Unbound(unbound) => self.unbound(answer, unbound, room),
-                Piece::TopLevel(top) => self.top_level(answer, top, room),
-            }
+impl<'i> Writer<'i> {
+    const fn new(texts: Texts<'i>) -> Self {
+        Self {
+            texts,
+            marks: 0,
+            closure: false,
+            file_level: false,
+            changed: false,
+            name_bytes: NAMED_BYTES,
         }
     }
 
-    /// Writes the blocks that fit `room` bytes, the first one always, cut at a row when it alone does not fit, and a
-    /// line that names the files of those left out with their counts of rows.
+    /// Measures the bytes each piece of `drafts` takes at least.
+    fn measure(&mut self, drafts: &mut [Draft<'_, '_>]) {
+        for draft in drafts {
+            draft.least = (draft.pieces.iter())
+                .map(|piece| self.least(piece))
+                .collect();
+        }
+    }
+
+    /// Writes `drafts`, each within its share of `usable` bytes, `tail` and the legend.
+    fn answer(&mut self, drafts: &[Draft<'_, '_>], usable: usize, tail: &str) -> String {
+        let full: usize = drafts.iter().map(Draft::estimate).sum();
+        let mut answer = String::new();
+        let mut allowed = 0;
+        for draft in drafts {
+            if !answer.is_empty() {
+                answer.push_str("\n\n");
+            }
+            allowed += (usable * draft.estimate() / full.max(1)).max(FLOOR);
+            let share = if full <= usable {
+                usable.saturating_sub(answer.len()).max(FLOOR)
+            } else {
+                allowed.saturating_sub(answer.len()).max(FLOOR)
+            };
+            self.draft(&mut answer, draft, share);
+        }
+        answer.push_str(tail);
+        self.legend(&mut answer);
+        answer
+    }
+
+    /// Writes `draft` into `answer` within `share` bytes, what its later pieces hold back left out of what a list may
+    /// take.
+    fn draft(&mut self, answer: &mut String, draft: &Draft<'_, '_>, share: usize) {
+        let start = answer.len();
+        let mut held_back: usize = (0..draft.pieces.len()).map(|at| draft.held_back(at)).sum();
+        for (at, piece) in draft.pieces.iter().enumerate() {
+            if answer.len() > start {
+                answer.push('\n');
+            }
+            held_back -= draft.held_back(at);
+            let room = share.saturating_sub(answer.len() - start + held_back);
+            self.piece(answer, piece, room);
+        }
+    }
+
+    /// The bytes `piece` and the line end before it take where nothing is left for it.
+    fn least(&mut self, piece: &Piece<'_, '_>) -> usize {
+        let mut written = String::new();
+        self.piece(&mut written, piece, 0);
+        written.len() + 1
+    }
+
+    /// Writes `piece` into `answer`, a list within `room` bytes.
+    fn piece(&mut self, answer: &mut String, piece: &Piece<'_, '_>, room: usize) {
+        match piece {
+            Piece::Line(line) => answer.push_str(line),
+            Piece::Files(blocks) => self.files(answer, blocks, room),
+            Piece::Unbound(unbound) => self.unbound(answer, unbound, room),
+            Piece::TopLevel(top) => self.top_level(answer, top, room),
+        }
+    }
+
+    /// Writes each block that fits what is left of `room` bytes, the first one always, cut at a row when it alone does
+    /// not fit, until [`MISFITS_READ`] were read and did not fit, and a line that names the files of those left out
+    /// with their counts of rows.
     fn files(&mut self, answer: &mut String, blocks: &[Block<'_, '_>], room: usize) {
         let start = answer.len();
-        let mut left_out: Option<usize> = None;
+        let mut left_out: Vec<&Block<'_, '_>> = Vec::new();
+        let mut misfits = 0;
         let last = blocks.len().saturating_sub(1);
         for (at, block) in blocks.iter().enumerate() {
-            let reserve = if at < last { NAMED_BYTES + 64 } else { 0 };
-            let smallest = block.file.len() + block.rows.len() * ROW_BYTES_LEAST + reserve;
-            if at > 0 && (left_out.is_some() || answer.len() - start + smallest > room) {
-                left_out.get_or_insert(at);
+            let reserve = if at < last || !left_out.is_empty() {
+                self.name_bytes + 64
+            } else {
+                0
+            };
+            let smallest = block.file.len() + block.bytes_least() + reserve;
+            if at > 0 && (misfits == MISFITS_READ || answer.len() - start + smallest > room) {
+                left_out.push(block);
                 continue;
             }
             let held = (self.marks, self.closure);
@@ -1057,7 +1139,8 @@ impl Writer<'_> {
             );
             if at > 0 && answer.len() - start + 1 + written.len() + reserve > room {
                 (self.marks, self.closure) = held;
-                left_out = Some(at);
+                misfits += 1;
+                left_out.push(block);
                 continue;
             }
             if at > 0 {
@@ -1066,17 +1149,15 @@ impl Writer<'_> {
             answer.push_str(&written);
             self.changed |= self.texts.changed(block.file);
         }
-        if let Some(first) = left_out {
-            let left_out = &blocks[first..];
+        if !left_out.is_empty() {
+            let (named, _) = named_shown(
+                (left_out.iter()).map(|block| format!("{} ({})", block.file, block.rows.len())),
+                self.name_bytes,
+            );
             let _ = write!(
                 answer,
-                "\nalso in {}: {}",
-                counted(left_out.len(), "file", "files"),
-                named((left_out.iter()).map(|block| format!(
-                    "{} ({})",
-                    block.file,
-                    block.rows.len()
-                )))
+                "\nalso in {}: {named}",
+                counted(left_out.len(), "file", "files")
             );
         }
     }
@@ -1219,7 +1300,7 @@ impl Writer<'_> {
         self.file_level |= top.files.iter().any(|scope| scope.depth > 1);
         let last = top.files.len().saturating_sub(1);
         for (at, scope) in top.files.iter().enumerate() {
-            let reserve = if at < last { NAMED_BYTES + 64 } else { 0 };
+            let reserve = if at < last { self.name_bytes + 64 } else { 0 };
             let most = scope.file.len() + TOP_LEVEL_ROW_BYTES_MOST + reserve;
             if at > 0 && answer.len() - start + 1 + most > room {
                 self.top_level_left_out(answer, &top.files[at..]);
@@ -1241,10 +1322,11 @@ impl Writer<'_> {
 
     /// Ends a cut list of file-level users with a line that names the files it left out, each with its mark.
     fn top_level_left_out(&mut self, answer: &mut String, left_out: &[&FileScope<'_>]) {
-        let (named, shown) = named_shown((left_out.iter()).map(|scope| {
+        let marked = (left_out.iter()).map(|scope| {
             let mark = mark(scope.confidence).map_or("", |at| MARKS[at].1);
             format!("{}{mark}", scope.file)
-        }));
+        });
+        let (named, shown) = named_shown(marked, self.name_bytes);
         for scope in &left_out[..shown] {
             self.mark(scope.confidence);
         }
@@ -1411,11 +1493,10 @@ mod tests {
             .expect("an empty directory indexes")
             .index;
         let writer = Writer {
-            texts: Texts::new(&index),
             marks: u8::MAX,
             closure: true,
             file_level: true,
-            changed: false,
+            ..Writer::new(Texts::new(&index))
         };
         let mut answer = String::new();
 
@@ -1432,7 +1513,7 @@ mod tests {
             "c".to_owned(),
         ];
 
-        let (line, shown) = named_shown(names.into_iter());
+        let (line, shown) = named_shown(names.into_iter(), NAMED_BYTES);
 
         assert_eq!(shown, 1);
         assert!(line.ends_with("a and 2 more"), "{line}");
