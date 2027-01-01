@@ -21,27 +21,31 @@
 //!
 //! A call records its receiver: the variable of a member call, `$this` or `$svc`, the scope of a static call,
 //! `Logger::` and `self::` with the operator, which tells a class written there from a value of its type, or `parent`,
-//! `static` and a trait's `self` without it, and the empty receiver where that is an expression,
-//! `$this->pool()->get()`. A call on a variable that still holds what a `new` assigned it records the class: the
+//! `static` and a trait's `self` without it, and the empty receiver where that is an expression, `$pools[0]->get()`.
+//! A call on a variable that still holds what a `new` assigned it records the class: the
 //! anonymous class's name, `$job->handle()` the receiver `{testRun·job}`, the name PHP compiles a written class to,
 //! from the root, `\App\Job`, or `self`, `static` or `parent`. A call on a property of `$this` records the class the
 //! property's declared type names, or else the one class the writes in its class's body give it, `\App\Pool` for
 //! `$this->pool->get()`; a property a class with parents
 //! says nothing of records `->pool`, and a property with a class holds it from the root as its value type, for the
-//! graph to read up the parents. A qualified scope is the name
-//! PHP compiles it to, from the root: `Sub\Logger::log()` in the namespace `App` is the receiver `\App\Sub\Logger::`. A
-//! function call records the full name from the root where the file settles it: a qualified name, `Sub\run()` the
-//! callee `\App\Sub\run`, and a plain one that a `use function` binds. Any other plain name is recorded as written. A
-//! construction, `new \App\User()`, calls the last segment of the name. A construction of the alias
-//! of a `use` calls `__construct` with the class's name from the root as its receiver, `\App\Model` for `new Eloquent`
-//! after `use App\Model as Eloquent;`. `new self`, `new static` and `new parent`, in any case, call nothing. A closure
-//! assigned to a variable, `$f = function () {}`, makes the calls
-//! in its body and is local, so no call and no callable string of its name binds it; a closure passed as an argument
-//! leaves them to the callable around it. A call `$f()` is a local call of the closure that its function assigned to
-//! `$f`, or that a closure around it took from there by value, with `use ($f)` or as an arrow function does, up to the
-//! next write that the walk reads, and records nothing for any other value. Two writes stay unseen, and past them the
-//! call can name a closure that does not run: a function writes the `$f` it takes by reference, or a closure that takes
-//! its own variable by reference runs after a later write of it. A call before the file's first symbol records nothing.
+//! graph to read up the parents. A call on a value that another call returned records the path of calls to it, of 16
+//! calls at most, from a class, a property or a function: `\App\Runner::pool()` for `$this->pool()->get()`,
+//! `->box::pool()` for `$this->box->pool()->get()` and `make()` for `make()->get()`. A call on a variable that such a
+//! call set records the variable as well, `\App\Runner::pool()|$pool`. A function and a method hold the one class that
+//! their return type names as their value type, from the root or as `static`, for the graph to follow the path. A
+//! qualified scope is the name PHP compiles it to, from the root: `Sub\Logger::log()` in the namespace `App` is the
+//! receiver `\App\Sub\Logger::`. A function call records the full name from the root where the file settles it: a
+//! qualified name, `Sub\run()` the callee `\App\Sub\run`, and a plain one that a `use function` binds. Any other
+//! plain name is recorded as written. A construction, `new \App\User()`, calls the last segment of the name. A
+//! construction of the alias of a `use` calls `__construct` with the class's name from the root as its receiver,
+//! `\App\Model` for `new Eloquent` after `use App\Model as Eloquent;`. `new self`, `new static` and `new parent`, in
+//! any case, call nothing. A closure assigned to a variable, `$f = function () {}`, makes the calls in its body and
+//! is local, so no call and no callable string of its name binds it; a closure passed as an argument leaves them to
+//! the callable around it. A call `$f()` is a local call of the closure that its function assigned to `$f`, or that a
+//! closure around it took from there by value, with `use ($f)` or as an arrow function does, up to the next write
+//! that the walk reads, and records nothing for any other value. Two writes stay unseen, and past them the call can
+//! name a closure that does not run: a function writes the `$f` it takes by reference, or a closure that takes its own
+//! variable by reference runs after a later write of it. A call before the file's first symbol records nothing.
 //!
 //! A callable named by a string or an array is a use of what it names. A string in the callable argument of a builtin
 //! that takes one, `array_map('trim', $x)` or `usort($a, 'cmp')`, or of a hook function, `add_action('init', 'boot')`,
@@ -62,7 +66,8 @@
 //! root as its receiver, `\App\Model::` for `Eloquent::boot()` after `use App\Model as Eloquent;`, which reads the type
 //! of exactly that qualified name, and no type of the graph where the class lies outside the tree. A function call
 //! binds a function of its full name alone: one of the recorded name, or for a plain name one of the caller's
-//! namespace, else one outside every namespace.
+//! namespace, else one outside every namespace. A call on a path of calls binds as one on a value of the class that the
+//! last of them declares as its return type, and one on a path that gives no class as it would without the path.
 //!
 //! A file whose name ends in `Test.php`, or under a `test` or `tests` directory in any case, is test code. A file
 //! named `*.generated.php` or `*_pb.php`, or whose opening comments hold a [`Banner`](kartta_lang::Banner), is

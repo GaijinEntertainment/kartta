@@ -21,8 +21,11 @@ exported unless it is `private`.
 ## Calls and uses
 
 A call records its receiver. For a member call that is the variable, or the anonymous class the caller assigned to that
-variable. For a static call it is the scope, by the name PHP compiles a qualified one to. Where the receiver is an
-expression, the call records the empty receiver. A member or a static call binds a member and never a free function.
+variable. For a static call it is the scope, by the name PHP compiles a qualified one to. For a call on a value that
+another call returned, `$this->pool()->get()`, it is the path of calls to the value, and the call binds the method of
+the class that `pool` declares as its return type. A variable that such a call set does the same up to its next write.
+Where the receiver is any other expression, the call records the empty receiver. A member or a static call binds a
+member and never a free function.
 
 A closure assigned to a variable makes the calls in its body. PHP finds it through the variable alone, so no call and no
 callable string of its name binds it. `$f()` calls the closure that its function assigned to `$f`, or that a closure

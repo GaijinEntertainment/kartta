@@ -360,7 +360,7 @@ class Foo {
 }
 
 #[test]
-fn a_chained_or_computed_receiver_is_empty() {
+fn a_chained_receiver_is_its_path_of_calls_and_an_untyped_one_is_empty() {
     let raw = extract(
         br#"<?php
 class Runner {
@@ -377,7 +377,7 @@ class Runner {
     );
     let receiver = |callee: &str| call(&raw.calls, callee).receiver.as_deref();
 
-    assert_eq!(receiver("build"), Some(""));
+    assert_eq!(receiver("build"), Some("\\Factory::for()"));
     assert_eq!(receiver("get"), Some(""));
     assert_eq!(receiver("log"), Some("Logger::"));
     assert_eq!(receiver("x"), Some("self::"));

@@ -926,6 +926,10 @@ pub enum Receivers {
     /// type above the caller's class, and a name no type declares leave the empty receiver. Where [`MemberScopes`] says
     /// that the caller's class has an instance in scope of the class around it, the graph then looks from that class.
     ///
+    /// A receiver can also spell a path of calls as under [`Receivers::ReturnPaths`], with no `?` and no union,
+    /// `\App\Box::red()::next()`, which can start from a field read as above, `->box::red()`. A value type `static`
+    /// gives the owner that the step is called on, and a bare start that binds only as a guess reaches no type.
+    ///
     /// A language may spell two receivers more, as Kotlin does.
     ///
     /// `.fx.model.`, between two `.`, names the package `fx.model`. The receiver does not count as an argument. The

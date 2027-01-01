@@ -77,7 +77,6 @@ fn a_new_read_through_a_variable_or_kept_in_a_value_names_no_class() {
         "$v = new ($a); $v->m();",
         "$v = $a ? new Local : null; $v->m();",
         "$v = $a ?? new Local; $v->m();",
-        "$v = (new Local)->other(); $v->m();",
         "$v->m(); $v = new Local;",
     ] {
         assert_eq!(receiver(body, "m").as_deref(), UNTYPED, "{body}");
@@ -198,7 +197,6 @@ fn a_call_on_anything_else_in_parentheses_names_no_class() {
     for body in [
         "(new $a)->m();",
         "(new class {})->m();",
-        "(new Local)->other()->m();",
         "(clone $a)->m();",
         "(Local)::m();",
         "($a ? new Local : null)->m();",
@@ -235,7 +233,10 @@ fn a_write_to_something_the_variable_reaches_keeps_the_class() {
 fn the_value_an_assignment_reads_is_the_one_before_it() {
     let body = "$v = new Local; $v = $v->with(); $v->m();";
     assert_eq!(receiver(body, "with").as_deref(), LOCAL);
-    assert_eq!(receiver(body, "m").as_deref(), UNTYPED);
+    assert_eq!(
+        receiver(body, "m").as_deref(),
+        Some("\\App\\Local::with()|$v")
+    );
 
     let body = "$v = new Local; $v = new Far($v->with()); $v->m();";
     assert_eq!(receiver(body, "with").as_deref(), LOCAL);

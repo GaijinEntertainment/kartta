@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::ops::Range;
-use std::ptr;
+use std::{iter, ptr};
 
 use kartta_lang::tree::{
     child_nodes, line, named_child_nodes, preorder, signature, signature_from, text,
@@ -19,6 +19,9 @@ pub(crate) const USE_FORM: u32 = 1;
 pub(crate) const FUNCTION_OR_CONST_USE_FORM: u32 = 2;
 
 const NAMES: [&str; 3] = ["name", "qualified_name", "relative_name"];
+
+// constraint: each call of a chain records the path below it, so a path of any length takes quadratic work and memory
+const LONGEST_PATH: usize = 16;
 
 pub(crate) const CONSTRUCTOR: &str = "__construct";
 
@@ -205,14 +208,14 @@ impl<'s> Emitter<'s> {
             "function_call_expression" => self.function_call(node),
             "member_call_expression" | "nullsafe_member_call_expression" => {
                 let (callee, receiver) = call_target(node, self.source);
-                let receiver = self.called_class(node).or(receiver);
+                let receiver = self.on_a_known_class(node, receiver);
                 let receiver = self.field_call(&callee, node).or(receiver);
                 self.call(callee, receiver, node);
             }
             "scoped_call_expression" => {
                 let (callee, receiver) = call_target(node, self.source);
                 let receiver = self.class_from_the_root(node).or(receiver);
-                let receiver = self.called_class(node).or(receiver);
+                let receiver = self.on_a_known_class(node, receiver);
                 let receiver = self.field_call(&callee, node).or(receiver);
                 let receiver = self.written_as_a_class(node, receiver);
                 self.call(callee, receiver, node);
@@ -497,6 +500,7 @@ impl<'s> Emitter<'s> {
         let mut symbol = declared(name, qualified, SymbolKind::Function, node);
         symbol.exported = true;
         symbol.signature = signature(node, self.source);
+        symbol.value_types.extend(self.returned_class(node));
         self.open_scope(symbol, node.end_byte());
     }
 
@@ -516,7 +520,15 @@ impl<'s> Emitter<'s> {
         symbol.owner = owner;
         symbol.exported = !is_private(node, self.source);
         symbol.signature = signature(node, self.source);
+        if let (Some(class), Some(open)) = (self.returned_class(node), self.types.last()) {
+            let declaring = &self.raw.symbols[open.id.0 as usize];
+            symbol.value_types.extend(named_outside(&class, declaring));
+        }
         self.open_scope(symbol, node.end_byte());
+    }
+
+    fn returned_class(&self, function: Node<'_>) -> Option<String> {
+        self.property_class(function.child_by_field_name("return_type")?)
     }
 
     fn type_declaration(&mut self, node: Node<'_>, kind: SymbolKind) {
@@ -580,12 +592,11 @@ impl<'s> Emitter<'s> {
     }
 
     fn hold_created(&mut self, assignment: Node<'_>) {
-        let created = (assignment.child_by_field_name("right"))
+        let class = (assignment.child_by_field_name("right"))
             .map(assigned_value)
-            .filter(|right| right.kind() == "object_creation_expression")
-            .and_then(|new| named_child_nodes(new).find(|child| NAMES.contains(&child.kind())));
-        if let Some(created) = created {
-            let class = self.receiver_class(created);
+            .filter(|right| right.kind() != "variable_name")
+            .and_then(|right| self.assigned_class(right));
+        if let Some(class) = class {
             self.hold(assignment, class);
         }
     }
@@ -936,8 +947,67 @@ impl<'s> Emitter<'s> {
     // constraint: a call on a `new` or on a variable that holds a class is a call on that class, so its receiver is the
     // class's name, as a static call's is; `::` on an object fetches the object's class (`ZEND_FETCH_CLASS`,
     // `Zend/zend_vm_def.h`)
-    fn called_class(&self, call: Node<'_>) -> Option<String> {
-        self.assigned_class(called_value(call)?)
+    /// `receiver`, or the class or the path of calls that the file shows the value `call` is made on to have. A path on
+    /// a variable keeps the variable after a `|`.
+    fn on_a_known_class(&self, call: Node<'_>, receiver: Option<String>) -> Option<String> {
+        let class = called_value(call).and_then(|value| self.assigned_class(value));
+        match (class, receiver) {
+            (Some(path), Some(variable)) if is_a_path(&path) && !variable.is_empty() => {
+                Some(format!("{path}|{variable}"))
+            }
+            (class, receiver) => class.or(receiver),
+        }
+    }
+
+    // constraint: PHP checks the value a call returns against the type its definition declares
+    // (`ZEND_VERIFY_RETURN_TYPE`, `Zend/zend_vm_def.h`), which another file often writes, so the call gives the path to
+    // it for the graph to follow; `f(...)` gives a closure
+    /// The path of calls that `call` ends, of [`LONGEST_PATH`] calls at most: `\App\Box::red()`, `->box::red()` from a
+    /// property of `$this`, `\App\red()` or `red()` from a function.
+    fn path(&self, call: Node<'_>) -> Option<String> {
+        let chained =
+            iter::successors(Some(call), |&call| called_value(call)).nth(LONGEST_PATH + 1);
+        if chained.is_some() || makes_a_callable(call) {
+            return None;
+        }
+        if call.kind() == "function_call_expression" {
+            let function = self.called_function(call);
+            return (!function.is_empty()).then(|| function + "()");
+        }
+        let method = (call.child_by_field_name("name"))
+            .filter(|name| name.kind() == "name" && !in_braces(call))?;
+        let owner = self.path_owner(call)?;
+        (owner.matches("()").count() < LONGEST_PATH)
+            .then(|| format!("{owner}::{}()", text(method, self.source)))
+    }
+
+    fn path_owner(&self, call: Node<'_>) -> Option<String> {
+        let value = called_value(call)?;
+        let class = if NAMES.contains(&value.kind()) || value.kind() == "relative_scope" {
+            self.receiver_class(value)
+        } else if self.source[value.byte_range()] == *b"$this" {
+            "static".to_owned()
+        } else if let Some((_, field)) = self.own_field(value) {
+            self.held_class(field, call.start_byte()).map_or_else(
+                || format!("->{}", String::from_utf8_lossy(field)),
+                str::to_owned,
+            )
+        } else {
+            self.assigned_class(value)?
+        };
+        if class.starts_with('{') {
+            return Some(format!("\\{}", self.qualify(&class)));
+        }
+        match scope_keyword(class.as_bytes()) {
+            None => Some(class),
+            // constraint: `parent::f()` runs on the object of the class around it, which a `static` of `f` names
+            // (`ZEND_INIT_STATIC_METHOD_CALL`, `Zend/zend_vm_def.h`), and a path names one class alone
+            Some("parent") => None,
+            Some(_) => {
+                let own = &self.raw.symbols[self.types.last()?.id.0 as usize];
+                Some(format!("\\{}", own.qualified_name))
+            }
+        }
     }
 
     // constraint: a name in braces is an expression (`simple_variable`, `Zend/zend_language_parser.y`), so it is no
@@ -1023,17 +1093,9 @@ impl<'s> Emitter<'s> {
             ) else {
                 continue;
             };
-            let rooted = match class.as_str() {
-                kept if kept.starts_with('\\') || kept == "static" => kept.to_owned(),
-                _ if declaring.kind == SymbolKind::Trait => continue,
-                "self" => format!("\\{}", declaring.qualified_name),
-                "parent" => match declaring.parents.first() {
-                    Some(parent) => format!("\\{parent}"),
-                    None => continue,
-                },
-                _ => continue,
-            };
-            self.raw.symbols[field.0 as usize].value_types = vec![rooted];
+            if let Some(class) = named_outside(class, declaring) {
+                self.raw.symbols[field.0 as usize].value_types = vec![class];
+            }
         }
     }
 
@@ -1129,6 +1191,10 @@ impl<'s> Emitter<'s> {
             "object_creation_expression" => named_child_nodes(value)
                 .find(|child| NAMES.contains(&child.kind()))
                 .map(|created| self.receiver_class(created)),
+            "function_call_expression"
+            | "member_call_expression"
+            | "nullsafe_member_call_expression"
+            | "scoped_call_expression" => self.path(value),
             "variable_name" => {
                 let variable = &self.source[value.byte_range()];
                 self.held_class(variable, value.start_byte())
@@ -1494,6 +1560,22 @@ fn call_target(node: Node<'_>, source: &[u8]) -> (String, Option<String>) {
         return (format!("${}", text(name, source)), receiver);
     }
     (text(name, source), receiver)
+}
+
+fn is_a_path(class: &str) -> bool {
+    class.ends_with("()")
+}
+
+/// What `class`, a receiver that `declaring` writes, names in any file: a class from the root, or `static`.
+fn named_outside(class: &str, declaring: &Symbol) -> Option<String> {
+    match class {
+        _ if is_a_path(class) => None,
+        _ if class.starts_with('\\') || class == "static" => Some(class.to_owned()),
+        _ if declaring.kind == SymbolKind::Trait => None,
+        "self" => Some(format!("\\{}", declaring.qualified_name)),
+        "parent" => (declaring.parents.first()).map(|parent| format!("\\{parent}")),
+        _ => None,
+    }
 }
 
 fn makes_a_callable(call: Node<'_>) -> bool {

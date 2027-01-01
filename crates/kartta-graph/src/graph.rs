@@ -1277,7 +1277,8 @@ impl Graph {
     // constraint: a stored call keeps its caller in the bits its marks leave, so a call inside a definition past the
     // `StoredCall::CALLERS`th of its file is not kept
     fn store_calls(&mut self, extraction: &Extraction) -> (Box<[StoredCall]>, TypeTexts) {
-        let return_paths = self.conventions.receivers == Receivers::ReturnPaths;
+        let fields = self.conventions.receivers == Receivers::InheritedFields;
+        let return_paths = fields || self.conventions.receivers == Receivers::ReturnPaths;
         let returned_instances =
             matches!(self.conventions.receivers, Receivers::ReturnedInstances(_));
         let typed = matches!(self.conventions.declared_types, DeclaredTypes::Nominal(_));
@@ -1301,6 +1302,12 @@ impl Graph {
                         .and_then(|path| path.split_once('|'))
                 {
                     self.strings.intern(value);
+                }
+                if fields
+                    && let Some((head, _)) = receiver.and_then(|path| path.split_once("()"))
+                    && let Some((owner, _)) = head.rsplit_once("::")
+                {
+                    self.strings.intern(owner);
                 }
                 if returned_instances
                     && let Some((_, name)) =
