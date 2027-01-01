@@ -3389,7 +3389,7 @@ impl<'g> Cascade<'g> {
 
     // constraint: a Kotlin file's scope holds the functions of its own package, those it imports and those of the
     // packages the compiler imports into every file, `ImportingScopes.kt`:45-111 (`computeImportingScopes`)
-    fn is_of_an_unimported_package(&self, file: u32, at: SymbolAt) -> bool {
+    pub(crate) fn is_of_an_unimported_package(&self, file: u32, at: SymbolAt) -> bool {
         let FreeFunctions::Imported(defaults) = self.conventions.free_functions else {
             return false;
         };
@@ -4589,7 +4589,8 @@ impl<'g> Cascade<'g> {
         let mut turned_away = false;
         let mut unique = Scoped::Nothing;
         for defined in defined_per_file.filter(|defined| !defined.is_empty()) {
-            let offered = defined.iter().copied();
+            let offered = (defined.iter().copied())
+                .filter(|&at| !self.is_of_an_unimported_package(call.file, at));
             match self.scoped(call, offered.filter(|&at| turns_away || kept(at)), reach) {
                 Scoped::One(at) if !kept(at) => turned_away = true,
                 Scoped::Nothing => {}
