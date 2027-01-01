@@ -57,16 +57,17 @@
   naming both; exit 1 when any differs. Its last line, `SAME=N DIFF=M tree=<tree> bin=<bins>`, names the tree and the
   bins, so a loop over trees shows which passes ended. `--plan` dumps nothing: it prints the sources that differ, where
   a side is a commit, and a `DUMP` line for each family and bin the run would dump, beside the `SAME by source` lines,
-  and ends `SAME=N DUMP=M tree=<tree> bin=<bins>` with exit 0. `--timeout S` kills one side's dump of a family, its
-  build included, after S seconds, and exits 2 naming the family, the bin and the side. `--skip` leaves out the families
-  the change means to move, so the rest shows a shared change moved nothing else. Where one side is a commit, a family
-  none of whose sources differ is `SAME by source`, with no dump: its sources are its `kartta-lang-<family>` crate and
-  every workspace crate that crate's `dependencies` and `build-dependencies` reach by path, so the dshl family is dumped
-  when `kartta-lang-cpp` differs. A shared crate such as `kartta-graph` dumps every family. `dump selftest` checks this
-  reading over a throwaway workspace. Two sides of one state, a revision named twice or a checkout without changes
-  beside its HEAD, stop it with exit 2 before any dump, since every family of a state compared with itself reads `SAME`.
-  A line names the commits of `origin/main` between the two sides' merge bases with it, when those differ, as after a
-  rebase onto a moved `main` compared against the old base: they can move the dumps too.
+  and ends `SAME=N DUMP=M tree=<tree> bin=<bins>` with exit 0. `--timeout S` stops one side's dump of a family, its
+  build included, after S seconds, on macOS and Linux by SIGTERM to its process group, and exits 2 naming the family,
+  the bin and the side. `--skip` leaves out the families the change means to move, so the rest shows a shared change
+  moved nothing else. Where one side is a commit, a family none of whose sources differ is `SAME by source`, with no
+  dump: its sources are its `kartta-lang-<family>` crate and every workspace crate that crate's `dependencies` and
+  `build-dependencies` reach by path, so the dshl family is dumped when `kartta-lang-cpp` differs. A shared crate such
+  as `kartta-graph` dumps every family. `dump selftest` checks this reading over a throwaway workspace. Two sides of one
+  state, a revision named twice or a checkout without changes beside its HEAD, stop it with exit 2 before any dump,
+  since every family of a state compared with itself reads `SAME`. A line names the commits of `origin/main` between the
+  two sides' merge bases with it, when those differ, as after a rebase onto a moved `main` compared against the old
+  base: they can move the dumps too.
 - `dump bisect <rev-a> <rev-b> <tree> <family> [--bin B]` names the commit of a first-parent range at which the family's
   dump changes. It keeps the commits that change a source the family builds from, as `families` reads them, and
   bisects those, one dump a step, so a range of 64 such commits takes about 8 dumps, its two ends included. A dump

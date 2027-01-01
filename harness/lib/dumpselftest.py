@@ -3,7 +3,7 @@
 
 Checks which families `dump families` reads as `SAME by source` over a throwaway workspace under a temporary directory:
 commits and an edited checkout of crates that depend on one another as the shipped language crates can. Checks that it
-refuses one state on both sides, kills a dump past its --timeout with the bin it runs, dumps and names each bin it is
+refuses one state on both sides, stops a dump past its --timeout with the bin it runs, dumps and names each bin it is
 given, with the tree and the bins on its last line, names what --plan would dump and dumps none, and names the commits
 of main between the bases of the sides. Checks which commits of a range `dump bisect` dumps and names over the same
 workspace, with a stand-in for the dump, and that it refuses a range whose start is no first-parent ancestor of its end.
@@ -12,16 +12,19 @@ keys `dump prune` removes from a throwaway cache of a throwaway repository, run 
 `dump one` gives its bin and what it refuses, run through the router with a stand-in cargo whose bins write their
 arguments. It builds no real bin, and reads neither the machine's configuration nor its trees.
 """
-import fcntl
+import contextlib
 import json
 import os
-import signal
 import time
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from agentevalselftest import install  # noqa: E402 -- a sibling module
+from system import locked  # noqa: E402 -- a sibling module
 
 MANIFESTS = {
     "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n\n[workspace.dependencies]\n'
@@ -51,7 +54,8 @@ class SameBySource(unittest.TestCase):
         cls.git("init", "-q", "-b", "main")
         cls.base = cls.commit("the workspace")
         (cls.root / "config.toml").write_text(
-            f'[kartta]\ncheckout = "{cls.repo}"\n[paths]\ncache = "{cls.root / "cache"}"\n')
+            f"[kartta]\ncheckout = {json.dumps(cls.repo.as_posix())}\n"
+            f"[paths]\ncache = {json.dumps((cls.root / 'cache').as_posix())}\n")
         os.environ["HARNESS_CONFIG"] = str(cls.root / "config.toml")
         os.environ.setdefault("HARNESS", "harness")
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -169,7 +173,6 @@ class SameBySource(unittest.TestCase):
             (dumps / f"{rev}.tsv.tree").write_text("HEAD tree\n")
         stand_in = self.root / "bisect-harness"
         stand_in.write_text(STAND_IN_HARNESS)
-        stand_in.chmod(0o755)
         calls = self.root / "bisect-calls"
         env = dict(os.environ, HARNESS=str(stand_in), STAND_IN_DUMPS=str(dumps), STAND_IN_CALLS=str(calls))
 
@@ -212,11 +215,18 @@ class SameBySource(unittest.TestCase):
         self.assertEqual(self.dumped(self.base, head), ({"kartta-mcp"}, set()))
 
 
-STAND_IN_HARNESS = """#!/bin/sh
-printf '%s\\n' "$*" >> "$STAND_IN_CALLS"
-[ "$3" = "$STAND_IN_FAIL" ] && exit 1
-[ "$3" = "$STAND_IN_TOUCH" ] && printf 'HEAD moved\\n' > "$STAND_IN_MOVE"
-printf '%s\\n' "$STAND_IN_DUMPS/$3.tsv"
+STAND_IN_HARNESS = """import os
+import sys
+
+with open(os.environ["STAND_IN_CALLS"], "a") as calls:
+    print(*sys.argv[1:], file=calls)
+rev = sys.argv[3]
+if rev == os.environ.get("STAND_IN_FAIL"):
+    sys.exit(1)
+if rev == os.environ.get("STAND_IN_TOUCH"):
+    with open(os.environ["STAND_IN_MOVE"], "w") as state:
+        state.write("HEAD moved\\n")
+print(os.path.join(os.environ["STAND_IN_DUMPS"], f"{rev}.tsv"))
 """
 
 
@@ -269,8 +279,7 @@ class Prune(unittest.TestCase):
         cls.git("worktree", "add", "-q", "--detach", str(cls.dumps / "gone" / "src"), gone)
 
         cls.prune = [*harness, "dump", "prune"]
-        with (cls.dumps / f".{'c' * 12}.lock").open("w") as running:
-            fcntl.flock(running, fcntl.LOCK_SH)
+        with locked(cls.dumps / f".{'c' * 12}.lock", shared=True):
             cls.pruned = subprocess.run(cls.prune, capture_output=True, text=True, env=cls.env)
         cls.left = {entry.name for entry in cls.dumps.iterdir() if entry.is_dir()}
 
@@ -309,46 +318,43 @@ class Prune(unittest.TestCase):
         self.assertIn("0.1 GB in 11 keys before, 0.0 GB in 7 keys after", self.pruned.stdout)
 
     def test_it_waits_for_a_build(self):
-        with (self.dumps / ".build.lock").open("w") as building:
-            fcntl.flock(building, fcntl.LOCK_EX)
+        with locked(self.dumps / ".build.lock"):
             waiting = subprocess.Popen(self.prune, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env)
             time.sleep(1)
             self.assertIsNone(waiting.poll())
         self.assertEqual(waiting.wait(timeout=60), 0)
 
 
-STAND_IN_CARGO = """#!/bin/sh
-if [ -n "${STAND_IN_BUILD_FAILS:-}" ]; then
-  echo 'error: a stand-in build failure' >&2
-  exit 101
-fi
-if [ "${STAND_IN_STALL:-}" = cargo ]; then
-  echo $$ > "$STAND_IN_PID"
-  sleep 60
-fi
-while [ "$#" -gt 0 ]; do
-  [ "$1" = --bin ] && bin=$2
-  shift
-done
-mkdir -p "$CARGO_TARGET_DIR/release"
-cp "$STAND_IN_BIN" "$CARGO_TARGET_DIR/release/$bin"
-"""
-STAND_IN_BIN = """#!/bin/sh
-printf '%s\\n' "$@" > "$STAND_IN_CALLS"
-if [ "${STAND_IN_STALL:-}" = bin ]; then
-  echo $$ > "$STAND_IN_PID"
-  sleep 60
-fi
-for arg; do
-  case $arg in *.partial) out=$arg ;; esac
-done
-: > "$out"
-case ${STAND_IN_ROWS:-1} in
-  0) ;;
-  line-break) printf '\\n' > "$out" ;;
-  self) printf '%s\\tcallee\\n' "$0" > "$out" ;;
-  *) printf 'caller\\tcallee\\n' > "$out" ;;
-esac
+STAND_IN = """#!/usr/bin/env python3
+import os
+import shutil
+import sys
+import sysconfig
+import time
+import tomllib
+from pathlib import Path
+
+program = Path(sys.argv[0])
+role = "cargo" if program.stem == "cargo" else "bin"
+if role == "bin":
+    Path(os.environ["STAND_IN_CALLS"]).write_text("".join(f"{argument}\\n" for argument in sys.argv[1:]))
+elif os.environ.get("STAND_IN_BUILD_FAILS"):
+    print("error: a stand-in build failure", file=sys.stderr)
+    sys.exit(101)
+if os.environ.get("STAND_IN_STALL") == role:
+    sys.path.insert(0, os.path.join(os.environ["HARNESS_ROOT"], "lib"))
+    from system import locked
+    stalled = locked(Path(os.environ["STAND_IN_STALLED"]))
+    time.sleep(60)
+if role == "cargo":
+    tomllib.loads(Path(sys.argv[sys.argv.index("--manifest-path") + 1]).read_text())
+    release = Path(os.environ["CARGO_TARGET_DIR"], "release")
+    release.mkdir(parents=True, exist_ok=True)
+    shutil.copy(program, release / (sys.argv[sys.argv.index("--bin") + 1] + sysconfig.get_config_var("EXE")))
+else:
+    rows = {"0": "", "line-break": "\\n", "self": f"{program}\\tcallee\\n"}
+    out = next(argument for argument in sys.argv if argument.endswith(".partial"))
+    Path(out).write_text(rows.get(os.environ.get("STAND_IN_ROWS"), "caller\\tcallee\\n"), newline="\\n")
 """
 
 
@@ -358,7 +364,7 @@ class DumpOne(unittest.TestCase):
     STAND_IN_ROWS=0, a lone line break, as the unbound bin writes for no row, under STAND_IN_ROWS=line-break, and its
     own path as the caller, which differs per key, under STAND_IN_ROWS=self.
     Under STAND_IN_BUILD_FAILS, the stand-in cargo prints an error and exits 101 before it builds any bin.
-    Under STAND_IN_STALL=cargo or STAND_IN_STALL=bin, that stand-in writes its process id to STAND_IN_PID and sleeps for
+    Under STAND_IN_STALL=cargo or STAND_IN_STALL=bin, that stand-in holds the lock file STAND_IN_STALLED and sleeps for
     a minute first."""
 
     @classmethod
@@ -386,18 +392,13 @@ class DumpOne(unittest.TestCase):
                                              text=True).stdout.split()
         cls.named = cls.tree("named")
         stand_ins = cls.root / "bin"
-        stand_ins.mkdir()
-        for path, text in ((stand_ins / "cargo", STAND_IN_CARGO), (cls.root / "stand-in", STAND_IN_BIN)):
-            path.write_text(text)
-            path.chmod(0o755)
+        install(stand_ins, "cargo", STAND_IN)
         config = cls.root / "config.toml"
         config.write_text(f"[kartta]\ncheckout = {json.dumps(repo.as_posix())}\n"
                           f"[paths]\ncache = {json.dumps((cls.root / 'cache').as_posix())}\n"
                           '[[trees]]\nname = "named"\nlanguages = ["rust"]\nprivate = false\n'
                           f"path = {json.dumps(cls.named.as_posix())}\n")
-        cls.env = dict(os.environ, HARNESS_CONFIG=str(config), PATH=f"{stand_ins}{os.pathsep}{os.environ['PATH']}",
-                       STAND_IN_BIN=str(cls.root / "stand-in"), STAND_IN_ROWS="1", STAND_IN_STALL="",
-                       STAND_IN_BUILD_FAILS="")
+        cls.env = dict(os.environ, HARNESS_CONFIG=str(config), PATH=f"{stand_ins}{os.pathsep}{os.environ['PATH']}")
         cls.harness = [sys.executable, str(Path(__file__).resolve().parent.parent / "harness"), "dump", "one"]
         cls.key = subprocess.run([*cls.harness, cls.commit, "--print-key"], check=True, capture_output=True, text=True,
                                  env=cls.env).stdout.strip()
@@ -413,7 +414,7 @@ class DumpOne(unittest.TestCase):
         calls = self.root / f"{self.id()}.calls"
         calls.unlink(missing_ok=True)
         done = subprocess.run([*self.harness, rev or self.commit, str(tree), "--threads", "1", *args],
-                              capture_output=True, text=True, cwd=self.root,
+                              capture_output=True, text=True, cwd=self.root, timeout=60,
                               env=dict(self.env, STAND_IN_CALLS=str(calls), **env))
         return done, calls.read_text().splitlines() if calls.exists() else None
 
@@ -479,6 +480,35 @@ class DumpOne(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         head = (self.root / "cache" / "dumps" / self.key_of(str(self.repo)) / "commits").read_text().split()
         self.assertEqual(head, [self.built])
+
+    def test_two_runs_that_want_one_dump_wait_for_each_other_and_build_and_dump_once(self):
+        tree = self.tree("wanted-twice")
+        calls = [self.root / f"wanted-twice.{run}" for run in range(2)]
+        with locked(self.root / "cache" / "dumps" / ".build.lock"):
+            runs = [subprocess.Popen([*self.harness, self.commit, str(tree), "--bin", "includes"], text=True,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=self.root,
+                                     env=dict(self.env, STAND_IN_CALLS=str(path))) for path in calls]
+            time.sleep(2)
+            self.assertEqual([run.poll() for run in runs], [None, None])
+        (out_a, err_a), (out_b, err_b) = (run.communicate(timeout=60) for run in runs)
+        self.assertEqual([run.returncode for run in runs], [0, 0], err_a + err_b)
+        self.assertEqual((err_a + err_b).count("built includes at"), 1, err_a + err_b)
+        self.assertEqual([path.exists() for path in calls].count(True), 1)
+        self.assertEqual(out_a.splitlines()[-1], out_b.splitlines()[-1])
+
+    def test_a_run_dumps_while_another_holds_its_key(self):
+        with locked(self.root / "cache" / "dumps" / f".{self.key}.lock", shared=True):
+            done, called = self.dump(self.tree("held"))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIsNotNone(called)
+
+    def test_a_tree_that_changed_since_its_dump_is_dumped_again(self):
+        tree = self.tree("changing")
+        for definitions in (1, 2):
+            (tree / "a.rs").write_text("fn a() {}\n" * definitions)
+            done, called = self.dump(tree)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIsNotNone(called)
 
     def test_a_configured_tree_dumps_by_its_name(self):
         done, called = self.dump("named")
@@ -635,16 +665,12 @@ class FamiliesDumped(unittest.TestCase):
         cls.tree = cls.root / "tree"
         cls.tree.mkdir()
         stand_ins = cls.root / "bin"
-        stand_ins.mkdir()
-        for path, text in ((stand_ins / "cargo", STAND_IN_CARGO), (cls.root / "stand-in", STAND_IN_BIN)):
-            path.write_text(text)
-            path.chmod(0o755)
+        install(stand_ins, "cargo", STAND_IN)
         config = cls.root / "config.toml"
         config.write_text(f"[kartta]\ncheckout = {json.dumps(cls.repo.as_posix())}\n"
                           f"[paths]\ncache = {json.dumps((cls.root / 'cache').as_posix())}\n")
         cls.env = dict(os.environ, HARNESS_CONFIG=str(config), PATH=f"{stand_ins}{os.pathsep}{os.environ['PATH']}",
-                       STAND_IN_BIN=str(cls.root / "stand-in"), STAND_IN_CALLS=str(cls.root / "calls"),
-                       STAND_IN_ROWS="1", STAND_IN_STALL="", STAND_IN_BUILD_FAILS="")
+                       STAND_IN_CALLS=str(cls.root / "calls"))
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from languages import FAMILIES
         cls.skip = ",".join(family for family in FAMILIES if family != "rust")
@@ -664,29 +690,28 @@ class FamiliesDumped(unittest.TestCase):
 
     def families_of(self, *args, **env):
         return subprocess.run([*self.families, self.base, self.head, str(self.tree), "--skip", self.skip, *args],
-                              capture_output=True, text=True, env=dict(self.env, **env))
+                              capture_output=True, text=True, timeout=40, env=dict(self.env, **env))
 
     def key_of(self, rev):
         return subprocess.run([*self.families[:-1], "one", rev, "--print-key"], check=True, capture_output=True,
                               text=True, env=self.env).stdout.strip()
 
-    def test_a_dump_past_its_timeout_fails_its_family_and_side_and_is_killed_with_its_build_or_bin(self):
+    def test_a_dump_past_its_timeout_fails_its_family_and_side_and_is_stopped_with_its_build_or_bin(self):
         for stalled in ("cargo", "bin"):
             with self.subTest(stalled=stalled):
-                pid = self.root / f"{stalled}.pid"
-                done = self.families_of("--timeout", "3", STAND_IN_STALL=stalled, STAND_IN_PID=str(pid))
+                held = self.root / f"{stalled}.stalled"
+                done = self.families_of("--timeout", "6", STAND_IN_STALL=stalled, STAND_IN_STALLED=str(held))
                 self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
                 self.assertIn("FAIL rust     edges        side a, dump one", done.stderr)
-                self.assertIn("ran past --timeout 3s", done.stderr)
-                sleeping = int(pid.read_text())
+                self.assertIn("ran past --timeout 6s", done.stderr)
+                self.assertTrue(held.exists(), f"the stand-in {stalled} never started")
                 for _ in range(50):
-                    state = subprocess.run(["ps", "-o", "stat=", "-p", str(sleeping)], capture_output=True, text=True)
-                    if not state.stdout.strip() or state.stdout.strip().startswith("Z"):
+                    with contextlib.suppress(BlockingIOError):
+                        locked(held, wait=False).close()
                         break
                     time.sleep(0.2)
                 else:
-                    os.kill(sleeping, signal.SIGKILL)
-                    self.fail(f"the stand-in {stalled} {sleeping} outlived the timeout")
+                    self.fail(f"the stand-in {stalled} outlived the timeout")
 
     def test_a_diff_line_names_its_family_and_bin(self):
         tree = self.root / "differing"
