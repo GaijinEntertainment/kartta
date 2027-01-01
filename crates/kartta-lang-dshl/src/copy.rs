@@ -40,6 +40,9 @@ pub(crate) struct Copy {
     pub(crate) declarations: Vec<Declaration>,
     /// Each directive at the offset of its `#`, in the order of the text.
     pub(crate) directives: Vec<(usize, Directive)>,
+    /// The span of each name that the text of a `#define` calls, in the order of the text, with the place in
+    /// `declarations` of the macro whose text it is, or with none where the `#define` takes no arguments.
+    pub(crate) calls: Vec<(Option<usize>, Range<usize>)>,
 }
 
 // constraint: each word is an HLSL keyword (DXC `TokenKinds.def:484-518`) that qualifies the declaration after it, and
@@ -77,6 +80,20 @@ const MODIFIERS: [&[u8]; 29] = [
     b"export",
 ];
 
+// constraint: each word is an HLSL keyword that a parenthesis can follow (DXC `TokenKinds.def:251-282`, `:486`), so
+// it calls nothing
+const KEYWORDS: [&[u8]; 9] = [
+    b"case",
+    b"for",
+    b"if",
+    b"packoffset",
+    b"register",
+    b"return",
+    b"sizeof",
+    b"switch",
+    b"while",
+];
+
 /// The copy of `source`, of the spans `blocks` names alone where it names any, every other byte but a newline blanked.
 pub(crate) fn copy(source: &[u8], blocks: Option<&[Range<usize>]>) -> Copy {
     let text = blocks.map_or_else(
@@ -104,12 +121,14 @@ pub(crate) fn copy(source: &[u8], blocks: Option<&[Range<usize>]>) -> Copy {
         braces: Vec::new(),
         declarations: Vec::new(),
         directives: Vec::new(),
+        calls: Vec::new(),
     };
     rewriter.run();
     Copy {
         text: rewriter.text,
         declarations: rewriter.declarations,
         directives: rewriter.directives,
+        calls: rewriter.calls,
     }
 }
 
@@ -134,6 +153,7 @@ struct Rewriter {
     braces: Vec<Option<usize>>,
     declarations: Vec<Declaration>,
     directives: Vec<(usize, Directive)>,
+    calls: Vec<(Option<usize>, Range<usize>)>,
 }
 
 const fn is_word_start(byte: u8) -> bool {
@@ -228,14 +248,50 @@ impl Rewriter {
         if &self.text[keyword] != b"define" || name == name_end {
             return;
         }
-        if let Some(parameters_end) = self.past_parens(name_end) {
+        let parameters_end = self.past_parens(name_end);
+        let declaration = parameters_end.map(|parameters_end| {
             self.declarations.push(Declaration {
                 kind: SymbolKind::Macro,
                 name: name..name_end,
                 head: line.start..parameters_end,
                 end: line.end,
             });
+            self.declarations.len() - 1
+        });
+        let parameters = name_end..parameters_end.unwrap_or(name_end);
+        self.text_calls(declaration, parameters, line.end);
+    }
+
+    /// Records each name that the text of a `#define`, from its `parameters` to `end`, calls itself: no parameter, no
+    /// name that `##` builds and no member.
+    fn text_calls(&mut self, declaration: Option<usize>, parameters: Range<usize>, end: usize) {
+        let mut at = self.skip_blank(parameters.end);
+        let mut before = 0;
+        while at < end {
+            let name = at..self.past_name(at);
+            at = match self.text[at] {
+                b'"' | b'\'' => self.past_literal(at),
+                _ => name.end.max(at + 1),
+            };
+            let open = self.skip_blank(name.end);
+            if !name.is_empty()
+                && open < end
+                && self.byte(open) == b'('
+                && !matches!(before, b'.' | b'#')
+                && !self.names_a_parameter(&parameters, &name)
+                && !KEYWORDS.contains(&&self.text[name.clone()])
+            {
+                self.calls.push((declaration, name));
+            }
+            before = self.byte(at - 1);
+            at = self.skip_blank(at);
         }
+    }
+
+    fn names_a_parameter(&self, parameters: &Range<usize>, name: &Range<usize>) -> bool {
+        self.text[parameters.clone()]
+            .split(|&byte| !is_word(byte))
+            .any(|parameter| *parameter == self.text[name.clone()])
     }
 
     fn dshl_directive(&mut self, line: Range<usize>, keyword: Range<usize>) {
@@ -318,6 +374,15 @@ impl Rewriter {
             .iter()
             .position(|&byte| !is_word(byte))
             .map_or(self.text.len(), |end| at + end)
+    }
+
+    /// The first byte past a name and the scopes it is written in, `ns::f` or `::f`, or `at` where none stands there.
+    fn past_name(&self, at: usize) -> usize {
+        let mut end = self.past_word(at);
+        while self.text[end..].starts_with(b"::") {
+            end = self.past_word(end + 2);
+        }
+        end
     }
 
     /// The first byte past blanks and comments from `at`.

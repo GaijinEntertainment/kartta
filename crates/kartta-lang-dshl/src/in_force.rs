@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 
-use kartta_lang::{CallRef, LocalCall, RawExtraction, SymbolId, SymbolKind};
+use kartta_lang::{CallRef, FILE_SCOPE, LocalCall, RawExtraction, SymbolId, SymbolKind};
 
 use crate::copy::Directive;
 
@@ -22,7 +22,8 @@ enum Event {
 ///
 /// `directives` stand on their lines. `pasted` are the lines of each DSHL macro, whose text stands where the macro is
 /// expanded: a call there reads the definitions of that text alone, and where none of them is in force but the file
-/// holds others, it stays as it is.
+/// holds others, it stays as it is. So does a call in the text of a `#define` where none above it is in force but one
+/// stands below it, and a call at file scope, of which the graph keeps the name alone.
 pub(crate) fn bind(
     raw: &mut RawExtraction,
     source: &[u8],
@@ -73,8 +74,12 @@ pub(crate) fn bind(
                 let pasted = pasted.iter().find(|lines| lines.contains(&line));
                 let is_read = |line| pasted.is_none_or(|lines| lines.contains(&line));
                 let definition = met.in_force(call, is_read);
+                let by_a_text = (raw.symbols.get(call.site_of.0 as usize))
+                    .is_some_and(|caller| caller.kind == SymbolKind::Macro);
                 let holds_others = || {
-                    (raw.symbols.iter()).any(|symbol| symbol.name == *name && !is_read(symbol.line))
+                    (raw.symbols.iter())
+                        .filter(|symbol| symbol.name == *name)
+                        .any(|symbol| !is_read(symbol.line) || (by_a_text && symbol.line > line))
                 };
                 if definition.is_some() || !holds_others() {
                     meant.insert(at, definition);
@@ -86,12 +91,12 @@ pub(crate) fn bind(
     let mut at = 0..;
     raw.calls.retain_mut(|call| {
         match at.next().and_then(|at| meant.get(&at)) {
-            Some(&Some(id)) => {
+            Some(&Some(id)) if call.site_of != FILE_SCOPE => {
                 (raw.local_calls).push(LocalCall::new(call.site_of, id, call.line));
                 return false;
             }
             Some(None) => call.binds_apart = true,
-            None => {}
+            _ => {}
         }
         true
     });

@@ -218,10 +218,7 @@ fn a_call_binds_the_definition_in_force_above_it() {
         (vec![define, define, call], vec![(3, 2)]),
         (vec![define, "#undef F\n", define, call], vec![(4, 3)]),
         (vec![define, "# undef F\n", call], vec![(3, 0)]),
-        (
-            vec![define, "#undef G\n", "float v = F(1);\n"],
-            vec![(3, 1)],
-        ),
+        (vec![define, "#undef G\n", call], vec![(3, 1)]),
         (vec![call, define], vec![(1, 0)]),
         (vec![function, call, define, call], vec![(2, 1), (4, 3)]),
         (vec![define, "#undef F\n", function, call], vec![(4, 3)]),
@@ -319,12 +316,81 @@ fn a_call_that_no_define_of_its_file_answers_is_left_to_its_name() {
     let functions = "float F(float x) { return x; }\nfloat f() { return F(1); }\n";
     assert_eq!(bound(&hlsl(functions)), (vec![], vec![2]));
 
+    let file_scope = "#define F(x) x\nfloat v = F(1);\n#define G F(2)\n";
+    assert_eq!(bound(&hlsl(file_scope)), (vec![], vec![2, 3]));
+
+    let text = "#define G(x) F(x)\n#define F(x) x\n";
+    assert_eq!(bound(&hlsl(text)), (vec![], vec![1]));
+    let past_undef = "#define F(x) x\n#undef F\n#define G(x) F(x)\n";
+    assert_eq!(bound(&hlsl(past_undef)), (vec![(3, 0)], vec![]));
+
     let misread = "bool f()\n{\n  int first =\n  #define F(x, y) 1 +\n  #define G(x) 0;\n  return a == b;\n}\n";
     assert_eq!(bound(&hlsl(misread)), (vec![(4, 0)], vec![]));
 
     let member = "#define F(x) x\nstruct S { float F(float x) { return x; } };\n\
                   float f(S s) { return s.F(1); }\n";
     assert_eq!(bound(&hlsl(member)), (vec![], vec![3]));
+}
+
+#[test]
+fn the_text_of_a_define_calls_each_name_that_it_passes_arguments_to() {
+    for (text, callees) in [
+        ("scale(a) + shift (b)", vec!["scale", "shift"]),
+        ("ns::scale(a) + ::shift(b)", vec!["ns::scale", "::shift"]),
+        ("scale(a) \\\n  + shift(b)", vec!["scale", "shift"]),
+        (
+            "table[index(a)] + row(a)[column(b)]",
+            vec!["index", "row", "column"],
+        ),
+        ("scale + (a)", vec![]),
+        ("(a) + scale", vec![]),
+        ("make_##a(b) + make##_one(b) + make ## _two (b)", vec![]),
+        ("float4(saturate(a), b, 0, ::abs(1))", vec![]),
+        ("tex.fetch(a)", vec![]),
+        ("if (a) return (b)", vec![]),
+        ("\"scale(\" /* scale(a) */ // scale(a)", vec![]),
+    ] {
+        let text_of = |head| calls_of(&format!("#define {head} {text}\n(1);\n"));
+        let by = |caller: Option<&str>| -> Vec<(Option<String>, String)> {
+            (callees.iter())
+                .map(|callee| (caller.map(str::to_owned), (*callee).to_owned()))
+                .collect()
+        };
+
+        assert_eq!(text_of("M(a, b)"), by(Some("M")), "{text}");
+        assert_eq!(text_of("M"), by(None), "{text}");
+    }
+    assert_eq!(calls_of("#define M(f, ...) f(1)\n"), []);
+    assert_eq!(
+        calls_of("#define saturate(a) clip01(a)\n"),
+        [(None, "clip01".to_owned())]
+    );
+}
+
+fn calls_of(source: &str) -> Vec<(Option<String>, String)> {
+    (calls(&hlsl(source)).into_iter())
+        .map(|(caller, callee)| (caller.map(str::to_owned), callee.to_owned()))
+        .collect()
+}
+
+#[test]
+fn a_call_in_the_text_of_a_define_stands_on_its_own_line_and_binds_the_definition_in_force() {
+    let source =
+        "#define F(x) (x)\n#define G(x) \\\n  F(x) + \\\n  scale(F(x))\n#undef F\n#define H F(1)\n";
+    let block = format!("shader s {{ hlsl {{\n{source}}} }}\n");
+    for (raw, shift) in [
+        (hlsl(source), 0),
+        (Dshl::new().extract(block.as_bytes()), 1),
+    ] {
+        let at = |lines: &[(u32, u32)]| -> Vec<(u32, u32)> {
+            (lines.iter())
+                .map(|&(call, definition)| (call + shift, definition))
+                .collect()
+        };
+        assert_eq!(bound(&raw).0, at(&[(3, 1 + shift), (4, 1 + shift), (6, 0)]));
+        let scale = raw.calls.iter().find(|call| call.callee == "scale");
+        assert_eq!(scale.map(|call| call.line), Some(4 + shift));
+    }
 }
 
 #[test]
