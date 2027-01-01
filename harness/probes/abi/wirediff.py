@@ -98,7 +98,7 @@ FILE_VIEW = {"file", "graph", "held", "missing", "directory", "special", "symlin
 FLATTENED = {
     "WalkDef": {"graph", "band"},
     "CallPathDef": {"graph"},
-    "ReferencesDef": {"graph", "type_uses_unrecorded", "data_uses_unrecorded"},
+    "ReferencesDef": {"graph", "type_uses_unrecorded", "data_uses_unrecorded", "some_uses_unrecorded"},
     "SearchDef": {"graph"},
     "ImplementationsDef": {"graph"},
     "DependentsDef": FILE_VIEW,
