@@ -2206,6 +2206,16 @@ impl<'g> Cascade<'g> {
         };
         let on_the_class = self.on_a_union(call, class);
         if on_the_class.receiver_type == ReceiverType::Outside {
+            let (_, namespace) = self.first_name(self.graph.strings.resolve(class));
+            if !namespace.is_empty() {
+                let exported = self.target_through_an_import(&call, class);
+                return Call {
+                    receiver: Some(Str::EMPTY),
+                    receiver_tier: confidence::IMPORT,
+                    local: exported.map(|(at, _)| at),
+                    ..call
+                };
+            }
             return Call {
                 receiver_type: ReceiverType::NoClass,
                 ..call
@@ -2507,9 +2517,9 @@ impl<'g> Cascade<'g> {
             && let Some(led) = self.led_by_an_import(site.file, (head, rest))
         {
             let Led::To(path) = led else {
-                let module = self.named_import(site.file, head)?.source;
-                let module = self.graph.strings.resolve(module);
-                return self.type_of_an_ambient_module(module, written, meaning);
+                let imported = self.named_import(site.file, head)?.source;
+                let imported = self.graph.strings.resolve(imported);
+                return self.type_of_an_ambient_module((imported, rest), meaning);
             };
             let found = self.type_of_a_module(path, meaning);
             if found.is_some() || meaning == Meaning::Value {
@@ -2585,6 +2595,22 @@ impl<'g> Cascade<'g> {
         })
     }
 
+    /// The free definition that `call` names on `receiver`, a name that an import binds or the path of a namespace
+    /// behind one.
+    fn target_through_an_import(&self, call: &Call, receiver: Str) -> Option<Bound> {
+        let strings = &self.graph.strings;
+        let mut rest = Cow::Borrowed(strings.resolve(call.callee));
+        let (head, namespace) = self.first_name(strings.resolve(receiver));
+        if !namespace.is_empty() {
+            let separator = self.conventions.owner_chain_separator?;
+            rest = Cow::Owned(format!("{namespace}{separator}{rest}"));
+        }
+        let Led::To(path) = self.led_by_an_import(call.file, (strings.get(head)?, &rest))? else {
+            return None;
+        };
+        self.target_of_a_module(call, path)
+    }
+
     /// The free definition that `call` names by the path.
     fn target_of_a_module(&self, call: &Call, path: Exported<'_>) -> Option<Bound> {
         self.exported(path, &mut HashSet::default(), &|(module, name, rest)| {
@@ -2634,19 +2660,20 @@ impl<'g> Cascade<'g> {
 
     // constraint: TypeScript takes the `declare module` of a specifier ahead of any file
     // (`src/compiler/checker.ts:4737`), and only a file that is no module, or a declaration file, declares one
-    /// The types that `written` names, imported from a module outside the graph, where a file of the graph declares
-    /// that module by `name`.
+    /// The types that the names `rest` after `imported`, what an import takes of a module outside the graph as its
+    /// binding writes it, lead to where a file of the graph declares that module.
     fn type_of_an_ambient_module(
         &self,
-        name: &str,
-        written: &str,
+        (imported, rest): (&str, &str),
         meaning: Meaning,
     ) -> Option<HeldType> {
         let separator = self.conventions.owner_chain_separator?;
-        let member = written
-            .split_once(separator)
-            .map_or(written, |(_, member)| member);
-        let qualified = format!("{name}{separator}{member}");
+        let (module, export) = imported.rsplit_once('/')?;
+        let qualified = match (self.exported_by_an_ambient_module(module, export)?, rest) {
+            ("", _) | ("*", "") => return None,
+            ("*", name) | (name, "") => format!("{module}{separator}{name}"),
+            (namespace, name) => format!("{module}{separator}{namespace}{separator}{name}"),
+        };
         let types: Vec<SymbolAt> = (self.owners_written(&qualified, None, meaning))
             .filter(|at| !self.graph.exports_only(at.file))
             .collect();
@@ -2655,6 +2682,34 @@ impl<'g> Cascade<'g> {
             types,
             tier: confidence::RECEIVER,
         })
+    }
+
+    // constraint: a default import of a declared module with no `default` export is the module itself
+    // (`src/compiler/checker.ts:3791`, canHaveSyntheticDefault, TypeScript at 1e4744d68)
+    /// The name that `export`, an export of the module that a file of the graph declares by `module`, has inside that
+    /// module, `*` for the module itself; `None` where the module takes the export from another one.
+    fn exported_by_an_ambient_module<'s>(
+        &'s self,
+        module: &str,
+        export: &'s str,
+    ) -> Option<&'s str> {
+        let strings = &self.graph.strings;
+        let separator = self.conventions.owner_chain_separator?;
+        let exported = strings.get(&format!("{module}{separator}{export}"));
+        let record = (self.named(strings.get(module)?).iter()).find_map(|at| {
+            let file = self.graph.file(at.file);
+            let mut re_exports = file.re_exports.iter();
+            Some((
+                file.path,
+                re_exports.find(|it| Some(it.local_name) == exported)?,
+            ))
+        });
+        match record {
+            Some((path, re_export)) => (re_export.source_file == Some(path))
+                .then(|| strings.resolve(re_export.source_name)),
+            None if export == ImportBinding::DEFAULT_EXPORT => Some("*"),
+            None => Some(export),
+        }
     }
 
     /// The symbols of the name `written` spells, qualified or not, of the kinds `meaning` admits, those of `file` where
@@ -3959,12 +4014,9 @@ impl<'g> Cascade<'g> {
             {
                 return Some(Ok((at, confidence::IMPORT)));
             }
-            if self.reads_types_through_imports()
-                && let Some(Led::To(path)) = self.led_by_an_import(
-                    call.file,
-                    (receiver, self.graph.strings.resolve(call.callee)),
-                )
-                && let Some(bound) = self.target_of_a_module(call, path)
+            if receiver != Str::EMPTY
+                && self.reads_types_through_imports()
+                && let Some(bound) = self.target_through_an_import(call, receiver)
             {
                 return Some(Ok(bound));
             }

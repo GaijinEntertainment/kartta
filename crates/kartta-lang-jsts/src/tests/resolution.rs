@@ -61,17 +61,17 @@ fn a_name_imported_from_a_package_outside_the_repository_is_bound_outside_it() {
     assert_eq!(
         bound,
         [
-            (Some("React"), None, "react"),
-            (Some("Dialog"), None, "react"),
-            (Some("F"), None, "react"),
-            (Some("path"), None, "node:path"),
+            (Some("React"), None, "@chakra-ui/react/default"),
+            (Some("Dialog"), None, "@chakra-ui/react/Dialog"),
+            (Some("F"), None, "@chakra-ui/react/Field"),
+            (Some("path"), None, "node:path/*"),
             (Some("Panel"), Some("packages/ui/src/index.ts"), "Panel"),
             (None, Some("src/dialog.tsx"), "Local"),
-            (Some("lazy"), None, "lodash"),
-            (Some("readFileSync"), None, "fs"),
-            (Some("s"), None, "fs"),
-            (Some("mode"), None, "fs"),
-            (Some("rest"), None, "fs"),
+            (Some("lazy"), None, "lodash/"),
+            (Some("readFileSync"), None, "fs/"),
+            (Some("s"), None, "fs/"),
+            (Some("mode"), None, "fs/"),
+            (Some("rest"), None, "fs/"),
         ],
         "a package of the repository and a path that resolves bind to their file, and a path that resolves to none and \
          a require no declarator takes whole bind nothing"
@@ -111,8 +111,8 @@ fn a_default_import_of_a_file_that_resolves_binds_its_name_to_that_file_s_defaul
             (Some("Card"), Some("src/card.ts"), "default"),
             (Some("Suit"), Some("src/card.ts"), "Suit"),
             (None, Some("src/card.ts"), "Cards"),
-            (Some("React"), None, "react"),
-            (Some("useState"), None, "react"),
+            (Some("React"), None, "react/default"),
+            (Some("useState"), None, "react/useState"),
         ],
         "a type-only import, a namespace import and a path that resolves nothing bind no default export"
     );

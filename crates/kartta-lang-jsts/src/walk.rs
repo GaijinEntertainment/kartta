@@ -18,8 +18,7 @@ use tree_sitter::{Node, Tree};
 pub(crate) use self::calls::MEMBER_ACCESS;
 use self::context::{literal_annotation, parameter_name, parameters_of, untyped_name};
 pub(crate) use self::exports::{
-    DEFAULT_IMPORT_FORM, EVERY_EXPORT, MODULE_FORM, NAMED_IMPORT_FORM, SCRIPT_USES_FORM,
-    mark_module,
+    EVERY_EXPORT, MODULE_FORM, NAMED_IMPORT_FORM, SCRIPT_USES_FORM, mark_module,
 };
 use self::exports::{binds_a_require, writes_an_export};
 use self::literals::Literals;

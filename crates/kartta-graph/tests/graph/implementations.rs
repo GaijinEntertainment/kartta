@@ -257,7 +257,11 @@ fn the_answer_holds_the_outside_module_an_import_binds_each_parent_s_first_name_
     shape.bindings = vec![
         ImportBinding::new(Some("t".to_owned()), None, "typing".to_owned()),
         ImportBinding::new(None, None, "typing".to_owned()),
-        ImportBinding::new(Some("Protocol".to_owned()), None, "asyncio".to_owned()),
+        ImportBinding::new(
+            Some("Protocol".to_owned()),
+            None,
+            "asyncio/Protocol".to_owned(),
+        ),
         ImportBinding::new(
             Some("local".to_owned()),
             Some("pkg".to_owned()),

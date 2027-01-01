@@ -79,7 +79,7 @@ pub struct Implementations<'g> {
     /// The parents that type writes, as written, in the order it writes them.
     pub root_parents: Vec<&'g str>,
     /// For each of `root_parents`, the module outside the repository that an import of that type's file binds the
-    /// parent's first name to, as the import's last segment writes it: `typing` for `t.Protocol` after
+    /// parent's first name to, as the import's binding names it: `typing` for `t.Protocol` after
     /// `import typing as t`, and for `Protocol` after `from typing import Protocol`. `None` where no such import
     /// binds it, as for a name imported from a module of the repository. The file's imports carry no scope, so the
     /// file's last import of the name answers, wherever it stands and whatever the file declares under that name.
@@ -305,14 +305,15 @@ impl Graph {
             .collect()
     }
 
-    /// The module outside the repository that the last import of the file at `slot` to bind `name` imports, by the
-    /// last segment it writes, or `None` where that import names a module of the repository, or none binds `name`.
+    /// The module outside the repository that the last import of the file at `slot` to bind `name` imports, as its
+    /// binding names it, or `None` where that import names a module of the repository, or none binds `name`.
     fn outside_module(&self, slot: u32, name: &str) -> Option<&str> {
         let name = self.strings.get(name)?;
         let binding = (self.file(slot).bindings.iter())
             .rev()
-            .find(|binding| binding.alias.unwrap_or(binding.last_segment) == name)?;
-        (binding.target_dir.is_none()).then(|| self.strings.resolve(binding.last_segment))
+            .find(|binding| binding.alias.unwrap_or(binding.last_segment) == name)
+            .filter(|binding| binding.target_dir.is_none())?;
+        (self.strings.resolve(binding.last_segment).rsplitn(2, '/')).last()
     }
 
     fn members_of(&self, ty: SymbolAt) -> Vec<Definition<'_>> {

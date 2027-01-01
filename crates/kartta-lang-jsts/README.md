@@ -43,7 +43,9 @@ type, so a call on it names none.
 
 A call on a name that no declaration shows to be a value, as a class or an import, records the name with `.` at its
 end, `Shape.` for `Shape.make()`, so it differs from a call on a value of type `Shape`. `this`, a value's type and a
-name that `import * as` binds have no such ending.
+name that `import * as` binds have no such ending. `ns.Shape.make()` records the whole name before the last dot,
+`ns.Shape.`, where `ns` is a name that an import or a `require` binds, or a function or a class of the file's top level,
+and none where `ns` is any other name, as an ordinary `const ns`.
 
 A call on a value the file declares before it, a parameter or a variable, names none inside the scope that declares it,
 because a value's name names no type. These values are the exceptions and name their type:
@@ -153,7 +155,9 @@ A name that an `import` of a package outside the repository binds holds that pac
 it, `<Dialog.Footer>` with `Dialog` from `@chakra-ui/react` or `path.extname()` with `path` from `node:path`, binds no
 definition of the repository outside the caller's file. Neither does a call of the name itself, `useState()` with
 `useState` from `react`. Where the repository holds a `declare module` of that package, a class or a type imported from
-it under its own name is the one declared there, unless the package's name has a scope, as `@scope/api` does. A
+it is the one declared there. `import { Shape as Own }` takes the module's export `Shape`, `import Own` its `default`,
+or the module itself where it has none, and `import * as ns` the module. An export that the module takes from another
+one gives no type, a default class with no name counts as no `default`, and an `import type Own` binds no name. A
 specifier that starts with `.`, `/` or `#` names a file of the repository whether it resolves or not.
 
 A name an import binds, `answer` in `import { answer }` or `direct` in `import { answer as direct }`, binds what the
