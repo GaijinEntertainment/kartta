@@ -8,8 +8,8 @@
 use std::time::{Duration, Instant};
 
 use kartta_lang::{
-    Access, DataUses, Language, MemberCalls, OwnMembers, RawExtraction, Receiver, Symbol, SymbolId,
-    SymbolKind, TypeUses, UseRef,
+    Access, DataUses, FILE_SCOPE, Language, MemberCalls, OwnMembers, RawExtraction, Receiver,
+    Symbol, SymbolId, SymbolKind, TypeUses, UseRef,
 };
 use kartta_lang_go::Go;
 
@@ -2593,6 +2593,52 @@ func f() { serve() }
             ("last", "keep", None, 9),
             ("size", "len", None, 11),
             ("f", "serve", None, 13),
+        ]
+    );
+}
+
+#[test]
+fn an_initializer_above_the_first_symbol_calls_and_uses_at_file_scope() {
+    let raw = extract(
+        br#"package p
+
+import "example.com/q"
+
+var _ = Boot(limit, func() { q.Far() })
+
+var _ q.Shape = q.Near(q.Top)
+
+func f() {}
+"#,
+    );
+
+    let calls: Vec<_> = (raw.calls.iter())
+        .map(|call| {
+            (
+                call.site_of,
+                call.callee.as_str(),
+                call.line,
+                call.in_closure,
+            )
+        })
+        .collect();
+    let uses: Vec<_> = (raw.uses.iter())
+        .map(|site| (site.site_of, site.name.as_str(), site.line))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            (FILE_SCOPE, "Boot", 5, false),
+            (FILE_SCOPE, "Far", 5, true),
+            (FILE_SCOPE, "Near", 7, false),
+        ]
+    );
+    assert_eq!(
+        uses,
+        [
+            (FILE_SCOPE, "limit", 5),
+            (FILE_SCOPE, "Shape", 7),
+            (FILE_SCOPE, "Top", 7),
         ]
     );
 }

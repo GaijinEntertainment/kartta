@@ -231,7 +231,7 @@ impl Emitter<'_> {
         (node, name): (Node<'_>, Node<'_>),
         site_of: SymbolId,
     ) {
-        if callee.is_empty() || self.symbol_count == 0 {
+        if callee.is_empty() {
             return;
         }
 
