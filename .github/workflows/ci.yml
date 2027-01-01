@@ -272,7 +272,8 @@ jobs:
           M drawn regular files, and refuses what it cannot draw
         run: harness/harness refresh selftest
       - name: time ab rotates its sides so each takes each place over a cycle of rounds, names each side, prints each
-          side's median, keeps each run's figures in its --out file as the run ends and runs --before ahead of each run
+          side's median, keeps each run's figures in its --out file as the run ends and runs --before ahead of each run;
+          a program's cost holds its own CPU seconds and peak memory
         run: harness/harness time selftest
       - name: search subjects picks a throwaway history's commits by scope, source file count and path, and counts the
           changed files a stand-in server's answers name at each commit's parent
@@ -313,6 +314,7 @@ jobs:
       - run: harness/harness parity selftest
       - run: harness/harness dump selftest
       - run: harness/harness edges selftest
+      - run: harness/harness time selftest
       - run: rustup toolchain install
       - run: harness/harness gates selftest
       - run: harness/harness proof mutate-selftest

@@ -146,7 +146,7 @@ GROUPS = {
         "linkmap": ("linkmap.py", [], (), "a bin's linked bytes per crate, object and section, from its ld64 link map"),
         "linkmap-selftest": ("linkmapselftest.py", [], (), "what time linkmap attributes, over a fixture link map"),
         "resolve": ("ab.sh", [], (), "resolve-time A/B of two bins on one family, at the caller's thread count"),
-        "selftest": ("timeabselftest.py", [], (), "what time ab runs in each round and prints, over a stand-in run"),
+        "selftest": ("timeabselftest.py", [], (), "what time ab runs and prints; what a program costs on this system"),
     }),
     "gates": ("per-commit gates", {
         "rust": ("gates.py", [], (), "the gates of .claude/rules/rust.md per commit in one warm target"),

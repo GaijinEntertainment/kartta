@@ -2,17 +2,20 @@
 """usage: harness time selftest
 
 Checks what `time ab` runs and prints over a stand-in run: the order of the sides in each round and the medians of
-its last lines. The runs are stand-ins, so it needs no /usr/bin/time, no uptime and no configuration.
+its last lines. The runs are stand-ins, so it needs no uptime and no configuration. Then, on real processes, that a
+program's cost holds its own CPU seconds and peak memory on this system.
 """
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import measure  # noqa: E402
 import timeab  # noqa: E402
 
 FIGURES = {
@@ -169,6 +172,39 @@ class TimeAb(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("give 2 to 26 bins, not 1", err)
         self.assertEqual(calls, [])
+
+
+class Measure(unittest.TestCase):
+    """Programs that hold 64 MB and free it again, so their peak is not what they hold at the end."""
+    HOLDS = "import os, sys, time\nheld = b'x' * 64_000_000\ndel held\n"
+
+    def test_a_run_gives_its_output_and_what_it_cost(self):
+        code, out, err, cost = measure.run([sys.executable, "-I", "-c", self.HOLDS + "print('out')\n"
+                                            "sys.stderr.buffer.write(b'err\\xff')\n"
+                                            "while time.process_time() < 0.5: pass\ntime.sleep(1)\nsys.exit(3)"])
+        self.assertEqual((code, out, err), (3, "out\n", "err\ufffd"))
+        self.assertEqual(list(cost), ["secs", "cpu_secs", *(["instructions"] if sys.platform == "darwin" else []),
+                                      measure.PEAK])
+        self.assertGreaterEqual(cost["cpu_secs"], 0.5)
+        self.assertLess(cost["cpu_secs"], cost["secs"] - 0.5)
+        self.assertGreater(cost[measure.PEAK], 64)
+        self.assertLess(cost[measure.PEAK], 150)
+
+    def test_a_live_program_gives_its_own_process_id_and_resident_set(self):
+        with measure.Measured([sys.executable, "-I", "-c", self.HOLDS + "print(os.getpid(), flush=True)\n"
+                               "sys.stdin.readline()"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+            self.assertEqual(process.program_pid(), int(process.stdout.readline()))
+            held = process.rss_mb()
+        self.assertGreater(held, 1)
+        self.assertLessEqual(held, process.maxrss_mb())
+        self.assertGreater(process.maxrss_mb(), 64)
+
+    def test_a_line_leaves_out_the_instructions_a_system_does_not_give(self):
+        cost = {"secs": 1.5, "cpu_secs": 2.25, measure.PEAK: 48.4}
+        peak = measure.PEAK.removesuffix("_mb")
+        self.assertEqual(measure.shown(cost), f"secs=1.50 cpu_secs=2.25 {peak}=48MB")
+        self.assertEqual(measure.shown({**cost, "instructions": 15.9e9}),
+                         f"secs=1.50 cpu_secs=2.25 instructions=15.900G {peak}=48MB")
 
 
 if __name__ == "__main__":
