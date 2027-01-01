@@ -17,6 +17,7 @@ use super::{
     one_or_two, qn, records_no_type_use, role, span, top_level_users, unrecorded_definition_notes,
     unrecorded_uses, unresolved, uses_it,
 };
+use crate::diff::UnmatchedHunks;
 use crate::llmxml::Element;
 
 /// How many of a changed symbol's direct callers, or of their directories, an `impact_of_change` answer lists.
@@ -1218,9 +1219,10 @@ fn file_list(tag: &'static str, paths: &[&str], listed: usize) -> String {
 /// the symbols where their reaches meet, each list cut to `limit` and saying so in `shown`, and in a last line
 /// when `limit` cut it, each graph that records no use of a type saying so once after the changed symbols it lists a
 /// type among, then each language that leaves a region's file out of its graph, with its reason, and each
-/// language the build's `languages` filter left out that claims a region's file, as `unbuilt` counts them.
+/// language the build's `languages` filter left out that claims a region's file, as `unbuilt` counts them, then the
+/// files of the `unmatched` hunks, which count among the `regions`.
 pub(crate) fn change(
-    regions: usize,
+    (regions, unmatched): (usize, &UnmatchedHunks<'_>),
     (engine, answer): (&Engine, &EngineChange<'_>),
     unbuilt: &Unbuilt,
     limit: usize,
@@ -1228,6 +1230,9 @@ pub(crate) fn change(
     const NO_SYMBOLS: &str = "no symbols in these regions - they cover only file-scope code (imports, comments) or \
                               files no code graph holds (counted in unheld_regions); zero symbols is not proof the \
                               change is safe, and find_importers lists the files that include a changed file";
+    const UNMATCHED: &str = "the indexed tree does not hold the lines of the unmatched hunks at the numbers their \
+                             headers give, so the answer leaves these hunks out - apply the change to the tree and \
+                             refresh, or index_root a tree that holds the change";
     let change = &answer.change;
     let element = Element::new("change")
         .attr("regions", regions)
@@ -1236,6 +1241,7 @@ pub(crate) fn change(
         .attr("footprint", change.footprint)
         .attr("footprint_files", change.footprint_files)
         .count("stopped_walks", change.truncated_seeds)
+        .count("unmatched_hunks", unmatched.count)
         .count("unheld_regions", change.unheld_regions)
         .count("missing_regions", answer.missing_regions)
         .count("symlink_regions", answer.symlink_regions)
@@ -1268,12 +1274,17 @@ pub(crate) fn change(
                  out of this index - read or grep them, or index_root with {language} in languages"
             ))
     });
-    let reasons = declined.chain(left_out);
+    let unmatched_files = (unmatched.count > 0).then(|| {
+        let files = file_list("unmatched_files", &unmatched.files, limit);
+        format!("{UNMATCHED}\n{files}")
+    });
+    let reasons = declined.chain(left_out).chain(unmatched_files);
     if change.changed_symbols == 0 {
-        if answer.declined.is_empty() && unbuilt.regions() == 0 {
+        if answer.declined.is_empty() && unbuilt.regions() == 0 && unmatched.count == 0 {
             return element.inline(NO_SYMBOLS);
         }
-        return element.children(iter::once(NO_SYMBOLS.to_owned()).chain(reasons));
+        let no_symbols = (unmatched.count < regions).then(|| NO_SYMBOLS.to_owned());
+        return element.children(no_symbols.into_iter().chain(reasons));
     }
     let limit_cut = |total: usize| (total > limit).then(|| LIMIT_CUT.to_owned());
     let unrecorded_in = |seed: &Seed<'_>| {

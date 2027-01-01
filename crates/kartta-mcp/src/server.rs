@@ -1758,12 +1758,13 @@ impl Server {
         description = "Assess what a whole change reaches - a diff under review or a planned edit across files and \
                        languages: the symbols it touches, how far each spreads through its callers, or a field's or \
                        value's users, and where those spreads meet. For one span with its callees and includes, \
-                       use impact_of_edit. Pass regions, a unified diff, or both. It answers the footprint, every \
+                       use impact_of_edit. Pass regions, a diff, or both. It answers the footprint, every \
                        symbol the changed symbols' callers reach within 3 hops; <seeds>, the changed symbols widest \
                        reach first, each with its direct callers and its reach_band low to critical unless it leaves \
                        out type or top level uses; and <hotspots>, the symbols two or more of them reach. A change \
-                       that overlaps no symbol answers changed_symbols=0, and regions in files no graph holds are \
-                       counted by why. Callers through dynamic dispatch, function values and code outside the \
+                       that overlaps no symbol answers changed_symbols=0, regions in files no graph holds are counted \
+                       by why, and diff hunks whose lines the tree does not hold, which name no symbol, in \
+                       unmatched_hunks. Callers through dynamic dispatch, function values and code outside the \
                        repository are not seen, nor is top level code that uses a caller, so a small footprint does \
                        not prove it safe."
     )]
@@ -1774,13 +1775,17 @@ impl Server {
         let limit = p.limit.map_or(CHANGE_LISTED, NonZeroUsize::get);
         let regions = p.regions.unwrap_or_default();
         let named = regions.len();
-        let changed = changed_regions(regions, p.diff.as_deref())?;
+        let mut changed = changed_regions(regions, p.diff.as_deref())?;
         self.answer(&p.root, move |indexed| {
-            for (at, region) in changed.iter().take(named).enumerate() {
+            let total = changed.len();
+            let (regions, hunks) = changed.split_at_mut(named);
+            for (at, region) in regions.iter().enumerate() {
                 held_file(indexed.engine.index(), &region.path, ToolSet::Explicit)
                     .map_err(|error| format!("regions[{at}]: {error}"))?;
             }
-            let regions: Vec<Region<'_>> = changed
+            let mut matched: Vec<&Changed> = regions.iter().collect();
+            let unmatched = diff::match_hunks(&indexed.engine, hunks, &mut matched);
+            let regions: Vec<Region<'_>> = matched
                 .iter()
                 .map(|changed| Region::new(&changed.path, changed.lines.clone()))
                 .collect();
@@ -1792,7 +1797,7 @@ impl Server {
             let change = indexed.engine.analyze_change(&regions, query);
             let unbuilt = Unbuilt::of(&indexed.engine, &regions, &change);
             Ok(render::change(
-                regions.len(),
+                (total, &unmatched),
                 (&indexed.engine, &change),
                 &unbuilt,
                 limit,
@@ -2043,6 +2048,7 @@ fn changed_regions(
         changed.push(Changed {
             path,
             lines: start..=end,
+            text: String::new(),
         });
     }
     if let Some(diff) = diff {

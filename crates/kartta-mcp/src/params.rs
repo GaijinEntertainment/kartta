@@ -264,18 +264,17 @@ pub(crate) struct ChangedRegion {
 pub(crate) struct ImpactOfChangeParams {
     #[schemars(description = ROOT)]
     pub(crate) root: String,
-    /// The changed line ranges, one per hunk, e.g. [{"file": "pkg/a.go", "start_line": 10, "end_line": 24}, {"file":
-    /// "pkg/b.go"}]; a region naming only its file covers the whole file. A symbol is changed when its definition
-    /// overlaps a region.
+    /// The changed line ranges, e.g. [{"file": "pkg/a.go", "start_line": 10, "end_line": 24}]; a region naming only its
+    /// file covers the whole file. A symbol is changed when its definition overlaps a region.
     #[serde(default)]
     pub(crate) regions: Option<Vec<ChangedRegion>>,
-    /// A unified diff as git diff prints it (-U0 keeps it short), hunk bodies included: the lines of each hunk's + side
-    /// are a region of its +++ file, a hunk that only deletes covers the line on each side of the deletion, and a
-    /// deleted file is a whole-file region. The + side is the tree with the change applied, so index that tree. A path
-    /// git writes quoted is not decoded: pass that file as a region.
+    /// A unified diff as git diff prints it (-U0 keeps it short), hunk bodies included: each hunk's + side is a region
+    /// of its +++ file, a hunk that only deletes covers the line on each side, and a deleted file is a whole-file
+    /// region. The + side is the tree with the change applied, so index that tree. Pass a file whose path git writes
+    /// quoted as a region.
     #[serde(default)]
     pub(crate) diff: Option<String>,
-    /// Most changed symbols listed, and apart from them most hotspots; default 20.
+    /// Most changed symbols, hotspots and unmatched files listed, each alone; default 20.
     #[serde(default)]
     pub(crate) limit: Option<NonZeroUsize>,
 }

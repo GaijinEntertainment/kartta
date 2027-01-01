@@ -1,12 +1,72 @@
-//! The lines a unified diff changes, read from its file and hunk headers.
+//! The lines a unified diff changes, read from its file and hunk headers, and whether a tree holds them.
 
+use std::fs;
 use std::ops::RangeInclusive;
+
+use kartta::{Engine, EntryKind};
 
 /// The lines of one file a change touches, in the tree the change is applied to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Changed {
     pub(crate) path: String,
     pub(crate) lines: RangeInclusive<u32>,
+    /// The context and added lines of a hunk, each ended by a `\n`. Empty for a hunk that only deletes, and for a
+    /// region that is no hunk.
+    pub(crate) text: String,
+}
+
+/// The hunks of a diff whose lines the tree does not hold.
+#[derive(Debug, Default)]
+pub(crate) struct UnmatchedHunks<'c> {
+    pub(crate) count: usize,
+    /// Their files, in path order.
+    pub(crate) files: Vec<&'c str>,
+}
+
+/// Sorts `hunks` by path, appends to `matched` those to answer for, and returns the rest: the hunks of an indexed file
+/// a graph claims, read once from the disk, that [`matching`] leaves out. A hunk of any other file is to answer for.
+pub(crate) fn match_hunks<'c>(
+    engine: &Engine,
+    hunks: &'c mut [Changed],
+    matched: &mut Vec<&'c Changed>,
+) -> UnmatchedHunks<'c> {
+    hunks.sort_by(|one, other| one.path.cmp(&other.path));
+    let hunks: &[Changed] = hunks;
+    let index = engine.index();
+    let mut unmatched = UnmatchedHunks::default();
+    for of_file in hunks.chunk_by(|one, other| one.path == other.path) {
+        let path = of_file[0].path.as_str();
+        let in_graph = engine.graph_of(path).is_some()
+            && (index.entry(path)).is_some_and(|entry| entry.kind() == EntryKind::File);
+        if !in_graph {
+            matched.extend(of_file);
+            continue;
+        }
+        let source = fs::read(index.root().join(path)).unwrap_or_default();
+        let held = matching(of_file, &String::from_utf8_lossy(&source));
+        if held.len() < of_file.len() {
+            unmatched.count += of_file.len() - held.len();
+            unmatched.files.push(path);
+        }
+        matched.extend(held);
+    }
+    unmatched
+}
+
+/// Those of `hunks`, the hunks of one file, whose context and added lines are the lines of `source` at the numbers of
+/// their `+` side, line endings aside. A hunk with no such line matches only where all the others do.
+fn matching<'c>(hunks: &'c [Changed], source: &str) -> Vec<&'c Changed> {
+    let lines: Vec<&str> = source.lines().collect();
+    let matches = |hunk: &Changed| {
+        let before = usize::try_from(hunk.lines.start().saturating_sub(1)).unwrap_or(usize::MAX);
+        let mut held = lines.iter().skip(before);
+        (hunk.text.split_terminator('\n')).all(|line| held.next() == Some(&line))
+    };
+    let all = hunks.iter().all(matches);
+    hunks
+        .iter()
+        .filter(|hunk| all || (!hunk.text.is_empty() && matches(hunk)))
+        .collect()
 }
 
 /// What `git diff` writes for the side of a file that does not exist: the old side of an added file, the new side of a
@@ -40,13 +100,14 @@ pub(crate) fn regions(diff: &str, regions: &mut Vec<Changed>) -> Result<(), Stri
                 regions.push(Changed {
                     path: old.to_owned(),
                     lines: 1..=u32::MAX,
+                    text: String::new(),
                 });
             }
         } else if line.starts_with("@@ ") {
             let hunk = Hunk::read(line).ok_or_else(|| {
                 format!("line {} of the diff is not a hunk header: {line:?}", at + 1)
             })?;
-            skip_body(&mut lines, hunk, at)?;
+            let text = read_body(&mut lines, hunk, at)?;
             match new_path {
                 None => {
                     return Err(format!(
@@ -58,6 +119,7 @@ pub(crate) fn regions(diff: &str, regions: &mut Vec<Changed>) -> Result<(), Stri
                 Some(path) => regions.push(Changed {
                     path: path.to_owned(),
                     lines: hunk.new_lines(),
+                    text,
                 }),
             }
         }
@@ -112,13 +174,15 @@ fn range(text: &str) -> Option<(u32, u32)> {
 }
 
 /// Consumes the body of `hunk`, whose header is line `at`: the lines its counts announce on each side, a line past a
-/// side's count failing. An empty line is a context line whose leading space an editor stripped.
-fn skip_body<'d>(
+/// side's count failing. An empty line is a context line whose leading space an editor stripped. Returns the context
+/// and added lines, each ended by a `\n`.
+fn read_body<'d>(
     lines: &mut impl Iterator<Item = (usize, &'d str)>,
     hunk: Hunk,
     at: usize,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let (mut old, mut new) = (hunk.old_count, hunk.new_count);
+    let mut text = String::new();
     while old > 0 || new > 0 {
         let Some((body_at, line)) = lines.next() else {
             return Err(format!(
@@ -150,24 +214,64 @@ fn skip_body<'d>(
                 at + 1
             ));
         }
+        if let None | Some(b' ' | b'+') = line.as_bytes().first() {
+            text.push_str(line.get(1..).unwrap_or_default());
+            text.push('\n');
+        }
     }
-    Ok(())
+    Ok(text)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn changed(path: &str, lines: RangeInclusive<u32>) -> Changed {
+    fn changed(path: &str, lines: RangeInclusive<u32>, text: &str) -> Changed {
         Changed {
             path: path.to_owned(),
             lines,
+            text: text.to_owned(),
         }
     }
 
     fn read(diff: &str) -> Result<Vec<Changed>, String> {
         let mut read = Vec::new();
         regions(diff, &mut read).map(|()| read)
+    }
+
+    /// The first lines of the hunks under `+++ b/x` that `source` matches.
+    fn matched(hunks: &str, source: &str) -> Vec<u32> {
+        let hunks = read(&format!("+++ b/x\n{hunks}")).unwrap();
+        (matching(&hunks, source).iter())
+            .map(|hunk| *hunk.lines.start())
+            .collect()
+    }
+
+    #[test]
+    fn a_hunk_matches_where_its_context_and_added_lines_are_the_lines_of_the_file() {
+        let hunk = "@@ -2,2 +2,3 @@\n b\n-old\n+c\n+\n";
+
+        assert_eq!(matched(hunk, "a\nb\nc\n\nd\n"), [2]);
+        assert_eq!(matched(hunk, "a\r\nb\r\nc\r\n\r\nd\r\n"), [2]);
+        assert_eq!(matched(&hunk.replace('\n', "\r\n"), "a\nb\nc\n\nd"), [2]);
+        for other in [
+            "a\nB\nc\n\nd\n",
+            "a\nb\nold\n\nd\n",
+            "b\nc\n\nd\n",
+            "a\nb\nc\n",
+            "",
+        ] {
+            assert_eq!(matched(hunk, other), [0_u32; 0], "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_hunk_with_no_line_to_check_matches_where_every_other_hunk_of_its_file_does() {
+        let hunks = "@@ -1 +1 @@\n-old\n+a\n@@ -3 +2,0 @@\n-cut\n@@ -5 +4 @@\n-old\n+d\n";
+
+        assert_eq!(matched(hunks, "a\nb\nc\nd\n"), [1, 2, 4]);
+        assert_eq!(matched(hunks, "a\nb\nc\nc\n"), [1]);
+        assert_eq!(matched("@@ -3 +2,0 @@\n-cut\n", "a\n"), [2]);
     }
 
     #[test]
@@ -204,10 +308,14 @@ deleted file mode 100644
         assert_eq!(
             read(diff),
             Ok(vec![
-                changed("pkg/a.go", 10..=13),
-                changed("pkg/a.go", 41..=42),
-                changed("pkg/new.go", 1..=1),
-                changed("pkg/gone.go", 1..=u32::MAX),
+                changed(
+                    "pkg/a.go",
+                    10..=13,
+                    "\tx := 1\n\ty := 3\n\tz := 4\n\treturn\n"
+                ),
+                changed("pkg/a.go", 41..=42, ""),
+                changed("pkg/new.go", 1..=1, "package pkg\n"),
+                changed("pkg/gone.go", 1..=u32::MAX, ""),
             ])
         );
     }
@@ -216,14 +324,17 @@ deleted file mode 100644
     fn a_changed_line_that_reads_like_a_header_stays_in_its_hunk() {
         let diff = "--- a/x.txt\t2026-10-18\n+++ b/x.txt\t2026-10-18\n@@ -1 +1,2 @@\n-old\n+++ b/y.txt\n+@@ -1 +1 @@\n";
 
-        assert_eq!(read(diff), Ok(vec![changed("x.txt", 1..=2)]));
+        assert_eq!(
+            read(diff),
+            Ok(vec![changed("x.txt", 1..=2, "++ b/y.txt\n@@ -1 +1 @@\n")])
+        );
     }
 
     #[test]
     fn an_empty_line_in_a_hunk_is_context() {
         assert_eq!(
             read("+++ b/x\n@@ -1,3 +1,3 @@\n a\n\n-b\n+c\n"),
-            Ok(vec![changed("x", 1..=3)])
+            Ok(vec![changed("x", 1..=3, "a\n\nc\n")])
         );
     }
 

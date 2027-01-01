@@ -8990,6 +8990,94 @@ diff --git a/README.md b/README.md
     );
 }
 
+/// The line of an `impact_of_change` answer that says why it leaves hunks out.
+const UNMATCHED_HUNKS: &str = "the indexed tree does not hold the lines of the unmatched hunks at the numbers their \
+                               headers give, so the answer leaves these hunks out - apply the change to the tree and \
+                               refresh, or index_root a tree that holds the change";
+
+#[test]
+fn impact_of_change_names_no_symbol_for_a_hunk_the_tree_does_not_hold() {
+    let before = "def alpha():\n    return beta()\n\n\ndef beta():\n    return gamma()\n\n\n\
+                  def gamma():\n    return 1\n\n\ndef omega():\n    return 2\n";
+    let after = format!(
+        "W = 1\nX = 2\nY = 3\nZ = 4\n{}",
+        before.replace("gamma()\n\n", "gamma() + 1\n\n")
+    );
+    let diff = "\
+--- a/a.py
++++ b/a.py
+@@ -0,0 +1,4 @@
++W = 1
++X = 2
++Y = 3
++Z = 4
+@@ -6 +10 @@ def beta():
+-    return gamma()
++    return gamma() + 1
+";
+    let tree = tree(&[("a.py", before), ("b.py", "def held():\n    return 3\n")]);
+    let mut client = Client::start(&[]);
+    client.index(tree.path());
+    let mut ask = |diff: &str| client.answer("impact_of_change", &json!({"diff": diff}));
+
+    let unmatched = [
+        UNMATCHED_HUNKS,
+        r#"<unmatched_files total="1">"#,
+        r#"<file path="a.py"/>"#,
+        "</unmatched_files>",
+        "</change>",
+    ];
+    assert_eq!(
+        ask(diff),
+        lines(
+            &[
+                &[concat!(
+                    r#"<change regions="2" changed_symbols="0" changed_files="0" footprint="0" footprint_files="0" "#,
+                    r#"unmatched_hunks="2">"#,
+                )][..],
+                &unmatched,
+            ]
+            .concat()
+        )
+    );
+    assert_eq!(
+        ask(&format!(
+            "{diff}--- a/b.py\n+++ b/b.py\n@@ -2 +2 @@\n-    return 0\n+    return 3\n{diff}"
+        )),
+        lines(
+            &[
+                &[
+                    concat!(
+                        r#"<change regions="5" changed_symbols="1" changed_files="1" footprint="0" "#,
+                        r#"footprint_files="0" unmatched_hunks="4">"#,
+                    ),
+                    r#"<seeds total="1">"#,
+                    concat!(
+                        r#"<seed name="held" qn="b.held" kind="function" loc="b.py:1-2" callers="0" reach="0" "#,
+                        r#"reach_band="low"/>"#,
+                    ),
+                    "</seeds>",
+                ][..],
+                &unmatched,
+            ]
+            .concat()
+        )
+    );
+
+    std::fs::write(tree.path().join("a.py"), after).unwrap();
+    client.answer("refresh", &json!({}));
+    assert_eq!(
+        client.answer("impact_of_change", &json!({"diff": diff})),
+        client.answer(
+            "impact_of_change",
+            &json!({"regions": [
+                {"file": "a.py", "start_line": 1, "end_line": 4},
+                {"file": "a.py", "start_line": 10, "end_line": 10},
+            ]}),
+        ),
+    );
+}
+
 #[test]
 fn impact_of_change_ends_the_hotspots_its_limit_cut_with_the_line_that_names_limit() {
     let answers = answers_over(
