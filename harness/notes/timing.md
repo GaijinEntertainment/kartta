@@ -24,18 +24,18 @@ everywhere, and the rest is not:
 
 ## The flow
 
-- `parity perf <bin-a> <bin-b> <tree>... <rounds> [--modes cold,warm] [--warm] [--settle S] [--threads T]`
-  alternates the two servers on each tree in each mode in turn, each a run of its own, the first side flipping each
-  round, each under `/usr/bin/time -l` with the watch off, and times `index_repo` to the ready index from the client.
-  Per side it prints the min, max and median of the milliseconds from launch to the `initialize` answer (`init_ms`),
-  build seconds, peak footprint, RSS after the build and max RSS; its last six lines hold each field's two medians and
-  b's change, `init_ms` first and the instructions retired next, so `tail -4` keeps time and memory, `tail -5` adds
-  the instructions and `tail -6` `init_ms`, of the last run. `--warm`, which is `--modes warm`, gives each side its
-  own content cache, filled by one uncounted run. The `b vs a median` lines say whether the two ranges overlap: a
-  median gap whose ranges overlap is the run's spread, so rerun with more rounds before calling it a cost.
-  Each build's line ends with the 1, 5 and 15-minute load averages as the build ended (`load=`).
-  Its first lines give the tree's entry count and, after the first build, the run's projected length; a build past
-  `--limit` (default 1800 s) stops the run, and a whole volume or a home directory is refused before any build.
+- `parity perf <bin-a> <bin-b> <tree>... <rounds> [--modes cold,warm] [--warm] [--settle S] [--threads T]` alternates
+  the two servers on each tree in each mode in turn, each a run of its own, the first side flipping each round, each
+  with the watch off, and times `index_repo` to the ready index from the client. Per side it prints the min, max and
+  median of the milliseconds from launch to the `initialize` answer (`init_ms`), the process's CPU seconds, the
+  instructions retired on macOS, build seconds, peak memory, RSS after the build and max RSS; its last lines hold each
+  field's two medians and b's change, in that order, so `tail -4` keeps time and memory of the last run, and `tail -5`
+  adds the instructions on macOS and the CPU seconds elsewhere. `--warm`, which is `--modes warm`, gives each side its
+  own content cache, filled by one uncounted run. The `b vs a median` lines say whether the two ranges overlap: a median
+  gap whose ranges overlap is the run's spread, so rerun with more rounds before calling it a cost. Each build's line
+  ends with the 1, 5 and 15-minute load averages as the build ended (`load=`). Its first lines give the tree's entry
+  count and, after the first build, the run's projected length; a build past `--limit` (default 1800 s) stops the run,
+  and a whole volume or a home directory is refused before any build.
 - `time ab <rounds> [<name>=]<bin-a> [<name>=]<bin-b> [...] [--env K=V] [--out FILE] [--before CMD] -- <args...>` runs
   2 to 26 measuring bins on the same arguments, each round rotating their order, so that over a multiple of the side
   count of rounds each side takes each place equally often, and prints what each run cost, then the medians
@@ -103,9 +103,8 @@ everywhere, and the rest is not:
   320-366 against 315-376 MiB; linux (103,755 entries, 8 runs, load 3.8 to 9.0) 2,386-2,387 G against 2,406-2,414 G,
   43.6-46.7 s against 44.1-48.4 s, 1,342-1,522 against 1,297-1,387 MiB. The server's extra steps show in none of them,
   and its 0.4 to 0.8% fewer instructions are unexplained; its start counts in its instructions and peak, not in
-  `parity perf`'s seconds. `parity perf` times the build from the client and prints MiB; `time ab` times the whole
-  process and prints MB (10^6 bytes). `build-time` builds the languages that it is given: name all 24 to compare it
-  with the server.
+  `parity perf`'s seconds. `parity perf` times the build from the client, `time ab` the whole process.
+  `build-time` builds the languages that it is given: name all 24 to compare it with the server.
 - The first call of a server session runs slower than the next: time a call with `parity call --repeat 3` and read the
   later ones.
 - Watch a long run for sleep: a machine can sleep through a run, and a wall time across a sleep means nothing. Killing

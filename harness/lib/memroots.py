@@ -3,12 +3,12 @@
 
 usage: harness time roots [--at-once] [--settle S] <kartta-mcp> <threads> <root>...
 
-Starts the server under /usr/bin/time -l with every KARTTA_ variable removed, the watch, the content cache and the grep
+Starts the server with every KARTTA_ variable removed, the watch, the content cache and the grep
 index off, and KARTTA_THREADS=<threads>. Indexes each root in turn (index_root, or index_repo on a server without
 roots), waiting until index_stats shows it built; with --at-once it sends every index call before it waits for any.
-After each root is ready it waits --settle seconds (default 2) and prints the server's resident set and physical
-footprint. At the end it prints the peak footprint, the maximum resident set and the instructions retired that
-/usr/bin/time -l reports. Memory in MiB.
+After each root is ready it waits --settle seconds (default 2) and prints the server's resident set and, on macOS,
+its physical footprint. At the end it prints the maximum resident set, the peak memory, the CPU seconds and, on macOS,
+the instructions retired. Memory is in MB of 10^6 bytes.
 """
 
 import argparse
@@ -20,6 +20,8 @@ import sys
 import tempfile
 import time
 
+from measure import Measured
+
 
 class Server:
     def __init__(self, binary, threads):
@@ -28,8 +30,7 @@ class Server:
                     "KARTTA_CACHE_DIR": "",
                     "KARTTA_GREP_INDEX": "", "KARTTA_THREADS": str(threads)})
         self.stderr = tempfile.TemporaryFile()
-        self.proc = subprocess.Popen(["/usr/bin/time", "-l", binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=self.stderr, env=env)
+        self.proc = Measured([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr, env=env)
         self.next_id = 1
         self.pending = {}
         self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
@@ -78,27 +79,18 @@ class Server:
         arguments = {"root": root} if self.rooted else {}
         return self.text(self.request("tools/call", {"name": "index_stats", "arguments": arguments}))
 
-    def pid(self):
-        found = subprocess.run(["pgrep", "-P", str(self.proc.pid)], capture_output=True, text=True).stdout.split()
-        return int(found[0])
-
     def close(self):
         self.proc.stdin.close()
         self.proc.wait(timeout=600)
-        self.stderr.seek(0)
-        return self.stderr.read().decode(errors="replace")
 
 
-def resident(pid):
-    rss = int(subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip())
+def footprint_mb(pid):
     shown = subprocess.run(["footprint", "-p", str(pid)], capture_output=True, text=True).stdout
     match = re.search(r"phys_footprint:\s*([0-9.]+)\s*([KMG]B)", shown) or re.search(
         r"Footprint:\s*([0-9.]+)\s*([KMG]B)", shown)
-    footprint = None
-    if match:
-        scale = {"KB": 1 / 1024, "MB": 1, "GB": 1024}[match.group(2)]
-        footprint = float(match.group(1)) * scale
-    return rss / 1024, footprint
+    if not match:
+        return float("nan")
+    return float(match.group(1)) * {"KB": 2**10, "MB": 2**20, "GB": 2**30}[match.group(2)] / 1e6
 
 
 def first_line(text):
@@ -115,7 +107,6 @@ def main():
     args = parser.parse_args()
     roots = [os.path.abspath(root) for root in args.roots]
     server = Server(args.binary, args.threads)
-    pid = server.pid()
     started = time.monotonic()
     batches = [roots] if args.at_once else [[root] for root in roots]
     for batch in batches:
@@ -127,17 +118,11 @@ def main():
                 time.sleep(0.5)
             print(f"ready {time.monotonic() - started:7.1f}s {first_line(server.stats(root))}", flush=True)
         time.sleep(args.settle)
-        rss, footprint = resident(pid)
-        shown = f"{footprint:.0f}" if footprint is not None else "?"
-        print(f"after {len(batch)} more: rss {rss:.0f} MiB, footprint {shown} MiB", flush=True)
-    report = server.close()
-    for label, pattern, scale in [("max rss", r"(\d+)\s+maximum resident set size", 1 / 1048576),
-                                  ("peak footprint", r"(\d+)\s+peak memory footprint", 1 / 1048576),
-                                  ("instructions", r"(\d+)\s+instructions retired", 1)]:
-        match = re.search(pattern, report)
-        if match:
-            value = int(match.group(1)) * scale
-            print(f"{label}: {value:.0f}" + (" MiB" if scale != 1 else ""), flush=True)
+        footprint = f", footprint {footprint_mb(server.proc.program_pid()):.0f} MB" if sys.platform == "darwin" else ""
+        print(f"after {len(batch)} more: rss {server.proc.rss_mb():.0f} MB{footprint}", flush=True)
+    server.close()
+    for field, value in {"maxrss_mb": server.proc.maxrss_mb(), **server.proc.cost()}.items():
+        print(f"{field}: {round(value, 1)}")
     print(f"wall {time.monotonic() - started:.1f}s", flush=True)
 
 

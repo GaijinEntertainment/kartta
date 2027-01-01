@@ -10,9 +10,10 @@ these proofs a change owes; this manual says how to run each one and how to read
 1. Tools on `PATH`: Python 3.11 or newer as `python3` (the harness reads TOML with the standard library), or `uv`,
    through which `harness/harness` runs such a Python where `python3` is missing, as on Windows; git, cargo with rustup,
    `rg`, `jq`, `zsh` and `bash`, `gh` for landing, `actionlint`, `shellcheck` and `rumdl` for the lint gates, Go for the
-   Go gates and probes, Node through `vp` for the Node gates, Docker for the Linux gates and the PHP probes. The timing
-   commands run macOS's `/usr/bin/time -l` and its output, so they run on macOS only. `gates rust` also needs the
-   toolchain of the root `Cargo.toml`'s `rust-version` installed through rustup, by its full version.
+   Go gates and probes, Node through `vp` for the Node gates, Docker for the Linux gates and the PHP probes.
+   `harness time` `query`, `cargo`, `resolve`, `samplediff` and `switches` read what macOS alone gives, so they run on
+   macOS only. `gates rust` also needs the toolchain of the root `Cargo.toml`'s `rust-version` installed through rustup,
+   by its full version.
 2. Copy `harness/config.example.toml` to `harness/config.toml`, then replace the placeholders under `[kartta]` and
    `[paths]` and add a `[[trees]]` entry for each tree of your own. The file is ignored by git: it is the only
    place a machine's paths, private trees and cache directory appear. `harness config check` parses it and lists the
@@ -28,10 +29,11 @@ action's usage. A command that needs the configuration reads `harness/config.tom
 The harness of a unit's worktree, which holds no `config.toml`, reads the main checkout's.
 
 On Windows, from Git Bash, these run as on macOS, and CI runs their selftests there: `harness parity` `rev`, `answers`,
-`compare`, `call`, `diffcall` and `pair`, `harness dump` `one`, `many`, `families`, `bisect` and `prune`,
-`harness edges`, `harness gates rust` and `harness proof mutate`. Git Bash rewrites an argument that looks like a path,
-as `/etc/hosts`, unless `MSYS_NO_PATHCONV=1` is set; with it set, write each path as `C:/trees/tokio`, since
-`/c/trees/tokio` then reaches the harness as it stands.
+`compare`, `call`, `diffcall`, `pair` and `perf`, `harness dump` `one`, `many`, `families`, `bisect` and `prune`,
+`harness edges`, `harness time ab`, `harness gates rust` and `harness proof mutate`. `harness time` `extract`,
+`cacheshare` and `roots` and `harness audit defaults` run there too, without a selftest in CI. Git Bash rewrites an
+argument that looks like a path, as `/etc/hosts`, unless `MSYS_NO_PATHCONV=1` is set; with it set, write each path as
+`C:/trees/tokio`, since `/c/trees/tokio` then reaches the harness as it stands.
 
 ## Flows
 
@@ -99,7 +101,8 @@ Whether a change costs time or memory, measured as runs alternating under the sa
 for the server's index build, `time ab` for 2 to 26 measuring bins (`dump one --bin build-time --print-bin`), `time
 extract` for extraction alone, `time dhat` and `dhatpair` for the heap, `time roots` for several roots, `time query`
 for a whole query session. Report every figure with its thread cap and the `uptime` load; past a load of about 8,
-read the instructions retired, not the wall time.
+read the instructions retired, not the wall time. `notes/timing.md` says what each system gives: macOS alone the
+instructions, and each system a peak memory of its own.
 
 ```sh
 harness/harness time ab 6 "$(harness/harness dump one <base> --bin build-time --print-bin | tail -1)" \
@@ -253,27 +256,26 @@ to count what no dump holds; `probe build <name>` builds one into the cache.
   first `--show` differences. It warns when the two runs differ in plan version, stride, sample, tree or grep index.
   `--timing` adds per tool the ms each run's calls took, summed over the calls both runs asked, and lists each such
   call of 1 s or more on either side, slowest first; the verdict ignores `ms` either way.
-- `perf` alternates a and b each round (a, b, a, b, ...). Each run starts `/usr/bin/time -l kartta-mcp` with
-  `KARTTA_TOOLS=explicit`, `KARTTA_WATCH=off` and `KARTTA_UPDATE_CHECK=off` and times `index_repo` from the client.
-  It waits `--settle` seconds,
-  then reads the server's RSS with `ps` (the child of `time`, not `time` itself) and quits. It prints each run, and per
-  side the min, max and median of the milliseconds from launch to the `initialize` answer (`init_ms`), build seconds,
-  peak memory footprint, RSS after the build and max RSS. A run's last six lines hold each field's two medians and b's
-  change against a's, `init_ms` first and the instructions retired next, so `tail -4` keeps time and memory and
-  `tail -5` adds the instructions, the figure that holds past a load of about 8, `tail -6` adds `init_ms`, and
-  `tail -20` also keeps each side's min and max; `uptime` before and after. `--warm` gives each side its own
-  `<cache>/perf-cache/<pid>/<side>` as `KARTTA_CACHE_DIR`, filled by one run per side that is not counted.
-  It takes several trees and `--modes cold,warm` (default `cold`; `--warm` is `--modes warm`), and runs each tree
-  in each mode in turn, each a run of its own with its own lines.
-  It refuses a whole volume, the home directory and a directory above it, which grow between runs, with exit 2, before
-  any tree's build. Before
-  the first build it prints the tree's entries, counted for at most 10 s; it prints a line as each build starts, and
-  after the first build its seconds and the run's projected minutes. A build past `--limit` seconds (default 1800, 0
-  for none) is killed, and the run stops with exit 1 and names the side and round, or the fill, it stopped at.
-  Each run's line, a fill's included, gives `init_ms` after the build seconds and ends with the 1, 5 and 15-minute load
-  averages as its build ended (`load=`). `init_ms` ends at the `initialize` answer and the build seconds start at the
-  index call, so neither holds the client's work between them, the `tools/list` round trip among it.
-  `parity selftest`, which CI runs, checks these over stand-in builds.
+- `perf` alternates a and b each round (a, b, b, a, ...). Each run starts `kartta-mcp` with `KARTTA_TOOLS=explicit`,
+  `KARTTA_WATCH=off` and `KARTTA_UPDATE_CHECK=off` and times `index_repo` from the client. It waits `--settle` seconds,
+  then reads the server's RSS and quits. It prints each run, and per side the min, max and median of the milliseconds
+  from launch to the `initialize` answer (`init_ms`), the process's CPU seconds, the instructions retired on macOS,
+  build seconds, peak memory, RSS after the build and max RSS, memory in MB of 10^6 bytes. The peak goes by the name of
+  what the system gives, as `notes/timing.md` lists them. A run's last lines hold each field's two medians and b's
+  change against a's, in that order, so `tail -4` keeps time and memory, and `tail -5` adds the instructions on macOS,
+  the figure that holds past a load of about 8, and the CPU seconds elsewhere; `tail -23` on macOS and `tail -20`
+  elsewhere also keep each side's min and max; `uptime` before and after. `--warm` gives each side its own
+  `<cache>/perf-cache/<pid>/<side>` as `KARTTA_CACHE_DIR`, filled by one run per side that is not counted. It takes
+  several trees and `--modes cold,warm` (default `cold`; `--warm` is `--modes warm`), and runs each tree in each mode in
+  turn, each a run of its own with its own lines. It refuses a whole volume, the home directory and a directory above
+  it, which grow between runs, with exit 2, before any tree's build. Before the first build it prints the tree's
+  entries, counted for at most 10 s; it prints a line as each build starts, and after the first build its seconds and
+  the run's projected minutes. A build past `--limit` seconds (default 1800, 0 for none) is killed, and the run stops
+  with exit 1 and names the side and round, or the fill, it stopped at. Each run's line, a fill's included, gives
+  `init_ms` after the build seconds and ends with the 1, 5 and 15-minute load averages as its build ended (`load=`).
+  `init_ms` ends at the `initialize` answer and the build seconds start at the index call, so neither holds the client's
+  work between them, the `tools/list` round trip among it. `parity selftest`, which CI runs, checks these over stand-in
+  builds.
 - `call` is for chasing a difference by hand. It indexes once per restart, waits out a building index, logs the server's
   PID, asks each call `--repeat` times, and reports how many distinct answers each call got with their ms (min, median,
   max), with a diff between them. `--cost` prints each server's instructions and user ms per pass of the calls, read
