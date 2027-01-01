@@ -5150,16 +5150,22 @@ impl<'g> Cascade<'g> {
 
     fn value_use(&self, (site, line): (SymbolAt, u32), name: Str) -> Option<Bound> {
         let bare = || self.bare_use((site.file, line), name);
+        // constraint: a file of any name can declare a member of a Kotlin package (Kotlin specification
+        // `packages.md`:17), a class that Java code imports among them, so an import in either language that no file's
+        // name answers can name one the graph holds
+        let names_modules = !matches!(self.conventions.free_functions, FreeFunctions::Imported(_));
         let imported = || {
-            bare().or_else(
-                || match self.imported_module_export(&Call::bare(site, name)) {
+            bare().or_else(|| {
+                let used = Call::bare(site, name);
+                match self.imported_module_export(&used) {
                     Some(Ok(bound)) => Some(bound),
                     Some(Err(Miss::ExternalImport)) => None,
                     Some(Err(_)) => (self.imported_value(site, name))
                         .map(|bound| Self::guessed_past(site.file, bound)),
+                    None if names_modules && self.imports_from_outside(&used) => None,
                     None => self.imported_value(site, name),
-                },
-            )
+                }
+            })
         };
         match self.conventions.value_uses {
             ValueUses::Imported => imported(),

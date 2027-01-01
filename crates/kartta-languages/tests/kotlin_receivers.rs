@@ -1,6 +1,7 @@
 //! What the receiver of a Kotlin call names: `this` with a label and in an extension is the value the label or the
 //! extension names, a value of a type parameter is one of the parameter's bound, a package gives the functions of its
-//! top level, the name of a class is its companion object, and a type alias is the type it stands for.
+//! top level, the name of a class is its companion object, a type alias is the type it stands for, and an imported
+//! property or class is the one its package declares.
 #![expect(
     clippy::expect_used,
     reason = "clippy's allow-expect-in-tests only covers #[cfg(test)] modules, and the build helpers of an integration \
@@ -1468,4 +1469,41 @@ fun ofAPrivateConstructor(made: Made) = made.made()
         assert_eq!(miss, Miss::NotAdmitted, "{caller}");
     }
     assert_eq!(may_reach(&engine, "p.hidden"), [] as [&str; 0]);
+}
+
+#[test]
+fn a_use_of_an_imported_property_lists_under_it_in_a_file_of_any_name() {
+    let (_tree, engine) = build(&[
+        (
+            "app/codes/Tables.kt",
+            "package app.codes\n\nconst val LIMIT = 1\n\nfun decoded() = 1\n",
+        ),
+        (
+            "app/User.kt",
+            "package app\n\nimport app.codes.LIMIT\nimport app.codes.decoded\n\n\
+             fun run() = decoded() + LIMIT\n",
+        ),
+    ]);
+
+    assert_eq!(users(&engine, "app.codes.LIMIT", Access::Read), ["app.run"]);
+}
+
+#[test]
+fn a_java_use_of_an_imported_kotlin_class_lists_under_it_in_a_file_of_any_name() {
+    let (_tree, engine) = build(&[
+        (
+            "app/kit/Timeout.kt",
+            "package app.kit\n\nclass Timeout\n\nclass Queue\n",
+        ),
+        (
+            "app/User.java",
+            "package app;\n\nimport app.kit.Queue;\nimport app.kit.Timeout;\n\nclass User {\n  Timeout timeout;\n\n  \
+             boolean run(Object o) {\n    return o instanceof Queue;\n  }\n}\n",
+        ),
+    ]);
+
+    assert_eq!(
+        users(&engine, "app.kit.Queue", Access::Type),
+        ["app.User.run"]
+    );
 }
