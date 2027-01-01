@@ -567,6 +567,65 @@ fn a_span_lists_what_an_edit_of_its_lines_reaches_named_from_the_root_or_absolut
 }
 
 #[test]
+fn a_span_past_the_budget_shows_the_definitions_of_widest_reach_and_counts_the_rest() {
+    let (mut library, mut users) = (String::new(), "from lib import *\n".to_owned());
+    for at in 0..400 {
+        let _ = write!(library, "def spare{at:03}():\n    return {at}\n\n\n");
+        if at % 100 == 50 {
+            let _ = write!(library, "def used{at:03}():\n    return {at}\n\n\n");
+            for user in 0..=at {
+                let _ = write!(
+                    users,
+                    "\n\ndef user{at}_{user}():\n    return used{at:03}()\n"
+                );
+            }
+        }
+    }
+    let tree = tree(&[("lib.py", &library), ("users.py", &users)]);
+    let mut client = compact(tree.path());
+
+    let answer = usages(&mut client, tree.path(), &json!({"of": "lib.py:1-1616"}));
+    let shown: Vec<&str> = (answer.lines())
+        .filter_map(|line| line.strip_prefix("-- lib.")?.split(' ').next())
+        .collect();
+    let mut by_line = shown.clone();
+    by_line.sort_by_key(|name| {
+        let digits = name.trim_start_matches(char::is_alphabetic);
+        (digits.to_owned(), name.starts_with("used"))
+    });
+    let narrower = usages(&mut client, tree.path(), &json!({"of": "lib.py:1601-1616"}));
+    let several = usages(
+        &mut client,
+        tree.path(),
+        &json!({"of": ["lib.py:1-1616", "lib.py", "lib.py:1-800", "lib.py:1601-1616", "used350"]}),
+    );
+
+    assert!(answer.len() <= 20_000, "{} bytes", answer.len());
+    assert!(
+        answer.starts_with("== lib.py:1-1616 (python): 404 definitions overlap; "),
+        "{answer}"
+    );
+    for used in ["used050", "used150", "used250", "used350"] {
+        assert!(shown.contains(&used), "{used}: {answer}");
+    }
+    assert!(shown.len() > 50, "{answer}");
+    assert_eq!(shown, by_line);
+    assert!(
+        answer.contains(&format!(
+            "\n{} more definitions overlap, none of wider reach than those shown: find_usages of a shorter \
+             range or of one by name shows them, and of lib.py the users of the whole file",
+            404 - shown.len()
+        )),
+        "{answer}"
+    );
+    assert!(!shown.contains(&"spare399"), "{answer}");
+    assert!(narrower.contains("\n-- lib.spare399 "), "{narrower}");
+    assert!(several.len() <= 20_000, "{} bytes", several.len());
+    assert_eq!(several.matches(" more definitions overlap, ").count(), 2);
+    assert_eq!(several.matches("-- lib.spare399 ").count(), 1);
+}
+
+#[test]
 fn depth_follows_the_callers_of_the_callers_a_level_each() {
     let tree = tree(&[
         ("go.mod", "module example.com/d\n\ngo 1.22\n"),
