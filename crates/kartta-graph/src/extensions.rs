@@ -91,10 +91,10 @@ impl Cascade<'_> {
     /// The extension function a member call binds under [`MemberCalls::MembersOrExtensions`] where no member of its
     /// receiver's type answers it: of the functions of its name that extend a type, the one the caller's file sees
     /// nearest, its own file's at [`confidence::SAME_FILE`], its package's at [`confidence::PACKAGE`] or one it imports
-    /// at [`confidence::INCLUDE`], from the nearest module as [`Self::of_the_nearest_module`] says. The call is
-    /// [`Miss::Ambiguous`] where several files are as near; of several that one file offers, it binds the first, at
-    /// [`confidence::INCLUDE`] at most, as a call binds tied overloads. A receiver whose type the call shows takes one
-    /// that extends that type or a type above it; any other, one of any type, as a guess.
+    /// at [`confidence::INCLUDE`], and of one tier from the nearest module, as [`Self::of_the_nearest_module`] says.
+    /// The call is [`Miss::Ambiguous`] where several files are as near; of several that one file offers, it binds the
+    /// first, at [`confidence::INCLUDE`] at most, as a call binds tied overloads. A receiver whose type the call shows
+    /// takes one that extends that type or a type above it; any other, one of any type, as a guess.
     /// A receiver written as the name of a class takes one of the companion object of that class before these, a member
     /// extension of it first.
     /// A receiver no import roots, `Job` where an on-demand import supplies `Job`, shows the one class of that name its
@@ -549,12 +549,12 @@ impl Cascade<'_> {
             else {
                 continue;
             };
-            // constraint: an extension that an import names comes before one of a package imported whole, Kotlin
-            // specification `overload-resolution.md`:204-207
+            // constraint: the extensions that imports name are an earlier set than those of a package imported whole,
+            // whatever type each extends, Kotlin specification `overload-resolution.md`:205-219
             let rank = Some((
                 tier,
-                Reverse(distance),
                 self.imports_a_member(call.file, at),
+                Reverse(distance),
             ));
             if rank > best {
                 best = rank;
@@ -564,8 +564,19 @@ impl Cascade<'_> {
                 offered.push(at);
             }
         }
-        let (tier, ..) = best?;
-        if !methods && tier == confidence::INCLUDE {
+        let (tier, is_named, _) = best?;
+        // constraint: the types above one the graph does not hold are unknown, so an extension that an import names may
+        // take the value, and then comes before the one of a package imported whole
+        if tier == confidence::INCLUDE
+            && !is_named
+            && matches!(receiving, Some(Receiving::Named { .. }))
+            && (self.named(call.callee).iter()).any(|&at| {
+                self.imports_a_member(call.file, at) && self.may_extend_an_outside_type(call, at)
+            })
+        {
+            return Some(Err(Miss::Ambiguous));
+        }
+        if !methods {
             offered = self.of_the_nearest_module(call.file, offered);
         }
         let (&at, others) = offered.split_first()?;

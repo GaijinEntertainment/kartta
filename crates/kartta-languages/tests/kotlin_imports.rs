@@ -549,3 +549,72 @@ fn an_imported_type_binds_from_a_file_of_another_name_and_its_file_has_the_impor
     assert_eq!(references(&engine, "p.Lock", "q/u.kt"), [7, 7, 11]);
     assert_eq!(references(&engine, "p.Own", "q/u.kt"), [9, 9]);
 }
+
+#[test]
+fn an_extension_an_import_names_comes_before_one_of_a_nearer_type_from_a_star_import() {
+    const NAMED: &str = "a/src/main/kotlin/explicit/Ext.kt";
+    let (_tree, engine) = build(&[
+        (
+            "a/src/main/kotlin/o/Types.kt",
+            "package o\n\nopen class Base\n\nclass Sub : Base()\n",
+        ),
+        (
+            NAMED,
+            "package explicit\n\nimport o.Base\n\nfun Any.prefer() = 1\n\nfun Base.choose() = 1\n",
+        ),
+        (
+            "a/src/main/kotlin/star/Ext.kt",
+            "package star\n\nimport o.Sub\n\nfun String.prefer() = 2\n\nfun Sub.choose() = 2\n",
+        ),
+        (
+            "b/src/main/kotlin/q/Use.kt",
+            "package q\n\nimport explicit.choose\nimport explicit.prefer\nimport o.Sub\nimport star.*\n\n\
+          fun chooses(sub: Sub) = sub.choose()\n\nfun prefers(s: String) = s.prefer()\n",
+        ),
+    ]);
+
+    assert_eq!(
+        callees(&engine, "chooses"),
+        one(NAMED, "explicit.choose", 70)
+    );
+    assert_eq!(callees(&engine, "prefers"), []);
+    assert_eq!(missed(&engine, "prefers"), [Miss::Ambiguous]);
+}
+
+#[test]
+fn of_several_modules_that_declare_an_extension_in_one_package_the_nearest_to_the_caller_answers() {
+    const ONE: &str = "one/src/test/kotlin/m/Generators.kt";
+    let (_tree, engine) = build(&[
+        (ONE, GENERATORS),
+        ("two/src/test/kotlin/m/Generators.kt", GENERATORS),
+        (
+            "one/src/test/kotlin/m/NearTest.kt",
+            &generating("m", "Beside"),
+        ),
+        (
+            "one/src/test/kotlin/m/sub/SubTest.kt",
+            &generating("m", "InTheModule"),
+        ),
+        (
+            "one/src/test/kotlin/m/sub/OwnPackageTest.kt",
+            &generating("m", "InThePackageAlone").replace("import m.*\n", ""),
+        ),
+        (
+            "three/src/test/kotlin/m/FarTest.kt",
+            &generating("m", "Far"),
+        ),
+    ]);
+
+    for suffix in ["Beside", "InTheModule", "InThePackageAlone"] {
+        let shared = callees(&engine, &format!("shared{suffix}"));
+        assert_eq!(shared, one(ONE, "m.shared", 75), "shared{suffix}");
+        let named = callees(&engine, &format!("named{suffix}"));
+        assert_eq!(named, one(ONE, "m.named", 75), "named{suffix}");
+        let unknown = callees(&engine, &format!("unknown{suffix}"));
+        assert_eq!(unknown, one(ONE, "m.named", 15), "unknown{suffix}");
+    }
+    for caller in ["sharedFar", "namedFar", "unknownFar"] {
+        assert_eq!(callees(&engine, caller), [], "{caller}");
+        assert_eq!(missed(&engine, caller), [Miss::Ambiguous], "{caller}");
+    }
+}
